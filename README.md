@@ -102,7 +102,7 @@ flowchart LR
 
 ## Quick Start
 
-**Prerequisites:** Python 3.11+ (tested on Python 3.13) and Node.js 18+.
+**Prerequisites:** Python 3.11+ (tested on Python 3.13) and Node.js 20.19+ or 22.12+ (required by Vite 8.4.4).
 
 ### 1. Backend (Windows PowerShell)
 ```powershell
@@ -145,6 +145,8 @@ Open `http://localhost:5173`. If `GOOGLE_API_KEY` is not set or quota is exhaust
 | `GOOGLE_API_KEYS` | `""` | Comma-separated Gemini keys for rotation |
 | `GEMINI_MODEL` | `gemini-4-hydrogen` | Primary Gemini model (rotates to `gemini-3.5-flash-lite`) |
 | `OLOSTEP_API_KEY` | `""` | Olostep key (used only if `OLOSTEP_LIVE=true`) |
+| `ADMIN_API_KEY` | `""` | Admin key (`X-Admin-Key`) required for settings/scenario mutations |
+| `REQUIRE_AUTH` | `false` | Set `true` in production to enforce admin auth on read endpoints |
 | `ALLOWED_ORIGINS` | `""` | Extra comma-separated CORS origins beyond `localhost:5173` |
 
 ## API Reference
@@ -153,14 +155,14 @@ Open `http://localhost:5173`. If `GOOGLE_API_KEY` is not set or quota is exhaust
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Service & mode check | `simulation_mode`, `live_intel`, `integrations` |
 | `GET` | `/api/demo-scripts` | Built-in + custom scripts | `order_context`, `scripts` |
-| `POST` | `/api/session/start` | Start session + Call 1 | `caller_label` -> `session_id`, `call_id`, `calls` |
-| `POST` | `/api/session/{session_id}/call/start` | Start new call in session | `caller_label` -> `call_id`, `calls`, `known_scam_iocs` |
-| `POST` | `/api/session/{session_id}/message` | Process caller/user turn | `sender`, `text`, `call_id` -> `risk_score`, `defense_tier`, `engine` |
-| `POST` | `/api/session/{session_id}/bait-consent` | Approve/decline Bait Mode | `approved`, `call_id` -> `bait_mode_active`, `bait_reply` |
-| `GET` / `POST` | `/api/session/{session_id}/report` | Generate incident report | `verdict`, `peak_risk`, `calls`, `summary_markdown` |
-| `GET` / `DELETE` | `/api/sessions` / `/api/session/{id}` | List, inspect, delete sessions | `search`, `tier`, `limit` |
-| `GET` | `/api/dashboard/stats` & `/api/intel` | Dashboard KPIs & IOC vault | `total_sessions`, `ioc_records`, `web_intel_records` |
-| `GET` / `PUT` | `/api/settings` | Read/update thresholds & toggles | `nudge_threshold`, `intervene_threshold`, `pii_scrubber_enabled` |
+| `POST` | `/api/session/start` | Start session + Call 1 | `caller_label` -> `session_id`, `session_token`, `call_id`, `calls` |
+| `POST` | `/api/session/{session_id}/call/start` | Start new call in session | `X-Session-Token`, `caller_label` -> `call_id`, `calls` |
+| `POST` | `/api/session/{session_id}/message` | Process caller/user turn | `X-Session-Token`, `sender`, `text`, `call_id` -> `risk_score`, `engine` |
+| `POST` | `/api/session/{session_id}/bait-consent` | Approve/decline Bait Mode | `X-Session-Token`, `approved` (strict bool) -> `bait_reply` |
+| `GET` / `POST` | `/api/session/{session_id}/report` | Generate incident report | `X-Session-Token` -> `verdict`, `peak_risk`, `calls`, `summary_markdown` |
+| `GET` / `DELETE` | `/api/sessions` / `/api/session/{id}` | List, inspect, delete sessions | `search`, `tier`, `limit`, `offset` -> `sessions`, `total` |
+| `GET` | `/api/dashboard/stats` & `/api/intel` | Lifetime KPIs & IOC vault | `total_sessions`, `bait_activations`, `ioc_records` |
+| `GET` / `PUT` | `/api/settings` | Read/update thresholds & rules | `X-Admin-Key`, `nudge_threshold`, `custom_rules` |
 | `GET` / `POST` / `DELETE` | `/api/scenarios` | Manage custom caller scripts | `label`, `title`, `turns` |
 | `WS` | `/ws/{session_id}` | Realtime message & consent stream | `action` (`"message"` \| `"bait_consent"`), `call_id`, `text` |
 

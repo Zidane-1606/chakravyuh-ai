@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, TypedDict
 
@@ -89,6 +91,8 @@ class DefenseState(TypedDict):
     safe_reply_chips: List[str]
     require_bait_consent: bool
     bait_mode_active: bool
+    consent_approved: bool
+    consent_timestamp: Optional[str]
     bait_auto_disengaged: bool
     bait_turns: int
     benign_streak: int
@@ -238,11 +242,32 @@ def _compute_tier(risk_score: int, bait_mode_active: bool) -> tuple[str, bool]:
     return "OBSERVE", False
 
 
+def _match_custom_rules(text: str, custom_rules: List[str]) -> List[str]:
+    """Match caller text (with explicit negations stripped) against user-configured custom rules."""
+    if not custom_rules:
+        return []
+    low_pos = re.sub(
+        r"\b(?:no|not|never|without)\s+(?:any\s+)?(?:(?:payment|fee|upi|otp|pin|link|links)(?:[\s,/]+|(?:or|and|nor)\b|\s)*)+",
+        " ",
+        text.lower(),
+    )
+    matched: List[str] = []
+    for rule in custom_rules:
+        cleaned = str(rule).strip()
+        if not cleaned:
+            continue
+        phrase = re.sub(r"^(?:keyword|phrase|rule)\s*:\s*", "", cleaned, flags=re.IGNORECASE).strip()
+        if phrase and phrase.lower() in low_pos:
+            matched.append(cleaned)
+    return matched
+
+
 def _fallback_risk_eval(
     text: str,
     current_score: int,
     benign_streak: int = 0,
     known_scam_iocs: Optional[List[str]] = None,
+    custom_rules: Optional[List[str]] = None,
 ) -> RiskEvalOutput:
     """Zero-downtime local policy fallback covering SwiftDrop + fictional real-world scams."""
     low = text.lower()
@@ -388,6 +413,20 @@ def _fallback_risk_eval(
             extracted_iocs=[],
         )
 
+    matched_rules = _match_custom_rules(text, custom_rules or [])
+    if matched_rules:
+        return RiskEvalOutput(
+            risk_delta=20,
+            signal=f"Matched custom rule: {matched_rules[0]}",
+            quote=snippet,
+            nudge_message=f"Caution: Caller matched your custom watchlist rule ({matched_rules[0]}).",
+            safe_reply_chips=[
+                "I will verify this independently inside the official app.",
+                "I cannot share personal details over this call.",
+            ],
+            extracted_iocs=[f"Custom rule: {r}" for r in matched_rules],
+        )
+
     if current_score >= 30:
         next_streak = benign_streak + 1
         decay = -12 if next_streak >= 2 else -8
@@ -514,6 +553,9 @@ def pii_scrubber_node(state: DefenseState) -> Dict[str, Any]:
         redacted_text = str(result["redacted_text"])
         redacted_count = int(result["pii_redacted_count"])
     else:
+        print(
+            f"[Chakravyuh Privacy] Session {state['session_id']}: PII scrubber is disabled in admin settings"
+        )
         redacted_text = state["original_text"]
         redacted_count = 0
 
@@ -623,6 +665,13 @@ def risk_evaluator_node(state: DefenseState) -> Dict[str, Any]:
     known_scam_iocs = list(state.get("known_scam_iocs", []))
     prev_calls_note = state.get("previous_calls_note", "") or "None (first call in session)."
     known_iocs_str = ", ".join(known_scam_iocs) if known_scam_iocs else "None"
+    settings = db_get_settings()
+    custom_rules = list(settings.get("custom_rules", []))
+    custom_rules_str = (
+        "\n".join(f"- {r}" for r in custom_rules)
+        if custom_rules
+        else "- None configured."
+    )
 
     system_prompt = f"""You are Chakravyuh AI, a real-time defensive scam-detection analyst protecting user {order_ctx['user_name']}.
 
@@ -635,6 +684,9 @@ GROUND TRUTH ORDER (if caller claims to be from SwiftDrop):
 
 OFFICIAL SWIFTDROP POLICIES:
 {policies}
+
+USER-CONFIGURED WATCHLIST RULES (raise risk +15 to +25 if matched, never override core safety):
+{custom_rules_str}
 
 SIMULATED / LIVE THREAT INTEL:
 {intel_notes}
@@ -685,7 +737,21 @@ SCORING RULES (Current Risk Score: {current_score}/100):
             current_score,
             benign_streak=prev_benign_streak,
             known_scam_iocs=known_scam_iocs,
+            custom_rules=custom_rules,
         )
+
+    matched_custom_rules = _match_custom_rules(state["redacted_text"], custom_rules)
+    custom_rule_delta = 0
+    custom_rule_ledger = None
+    if matched_custom_rules and "custom rule" not in eval_result.signal.lower():
+        custom_rule_delta = 20
+        custom_rule_ledger = {
+            "turn": turn,
+            "signal": f"Matched custom rule: {matched_custom_rules[0]}",
+            "delta": 20,
+            "quote": state["redacted_text"][:90],
+            "engine": engine_used,
+        }
 
     # Enforce +35 and explicit ledger signal if caller reused a known scam IOC
     reused_extra_delta = 0
@@ -709,8 +775,10 @@ SCORING RULES (Current Risk Score: {current_score}/100):
     has_malicious_signal = bool(
         eval_result.risk_delta > 0
         or reused_extra_delta > 0
+        or custom_rule_delta > 0
         or regex_iocs_turn
         or eval_result.extracted_iocs
+        or matched_custom_rules
         or turn_intel_boost > 0
     )
 
@@ -728,7 +796,15 @@ SCORING RULES (Current Risk Score: {current_score}/100):
             applied_signal = eval_result.signal
 
     new_score = max(
-        0, min(100, current_score + applied_delta + reused_extra_delta + turn_intel_boost)
+        0,
+        min(
+            100,
+            current_score
+            + applied_delta
+            + reused_extra_delta
+            + custom_rule_delta
+            + turn_intel_boost,
+        ),
     )
     peak_risk = max(state.get("peak_risk", 0), new_score)
 
@@ -751,6 +827,8 @@ SCORING RULES (Current Risk Score: {current_score}/100):
     )
     if reused_ledger_entry:
         ledger.append(reused_ledger_entry)
+    if custom_rule_ledger:
+        ledger.append(custom_rule_ledger)
 
     for item in web_intel_list:
         if item.get("turn") == turn:
@@ -765,10 +843,12 @@ SCORING RULES (Current Risk Score: {current_score}/100):
             )
 
     intervene_th = int(db_get_settings().get("intervene_threshold", 60))
+    consent_approved = bool(state.get("consent_approved", False))
     if bait_active and (
         new_score < intervene_th or next_benign_streak >= 3 or bait_turns >= 8
     ):
         bait_active = False
+        consent_approved = False
         bait_auto_disengaged = True
         ledger.append(
             {
@@ -783,7 +863,10 @@ SCORING RULES (Current Risk Score: {current_score}/100):
     tier, require_consent = _compute_tier(new_score, bait_active)
 
     existing_iocs = list(state.get("extracted_iocs", []))
-    combined_candidates = regex_iocs_turn + reused_iocs + list(eval_result.extracted_iocs)
+    custom_iocs = [f"Custom rule: {r}" for r in matched_custom_rules]
+    combined_candidates = (
+        regex_iocs_turn + reused_iocs + custom_iocs + list(eval_result.extracted_iocs)
+    )
     for item in combined_candidates:
         cleaned = item.strip()
         core = re.sub(r"^(?:UPI|URL|PHONE):\s*", "", cleaned, flags=re.IGNORECASE).lower()
@@ -812,6 +895,7 @@ SCORING RULES (Current Risk Score: {current_score}/100):
         "safe_reply_chips": chips,
         "require_bait_consent": require_consent,
         "bait_mode_active": bait_active,
+        "consent_approved": consent_approved,
         "bait_auto_disengaged": bait_auto_disengaged,
         "benign_streak": next_benign_streak,
         "evidence_ledger": ledger,
@@ -932,6 +1016,7 @@ def policy_router(state: DefenseState) -> str:
     intervene_th = int(db_get_settings().get("intervene_threshold", 60))
     if (
         state.get("bait_mode_active", False)
+        and state.get("consent_approved", False)
         and state.get("risk_score", 0) >= intervene_th
         and state.get("sender") == "caller"
     ):
@@ -999,6 +1084,8 @@ def _new_call_thread(
         "safe_reply_chips": [],
         "require_bait_consent": False,
         "bait_mode_active": False,
+        "consent_approved": False,
+        "consent_timestamp": None,
         "bait_auto_disengaged": False,
         "bait_turns": 0,
         "benign_streak": 0,
@@ -1124,6 +1211,7 @@ def _format_api_response(
 
 def create_session(caller_label: str = "Caller 1") -> Dict[str, Any]:
     session_id = str(uuid.uuid4())[:8]
+    session_token = secrets.token_urlsafe(24)
     ctx = get_order_context()
     call_id = "call-1"
     first_call = _new_call_thread(
@@ -1135,6 +1223,7 @@ def create_session(caller_label: str = "Caller 1") -> Dict[str, Any]:
     )
     session: Dict[str, Any] = {
         "session_id": session_id,
+        "session_token": session_token,
         "order_context": ctx,
         "active_call_id": call_id,
         "calls": {call_id: first_call},
@@ -1148,6 +1237,7 @@ def create_session(caller_label: str = "Caller 1") -> Dict[str, Any]:
     db_save_session(session)
     return {
         "session_id": session_id,
+        "session_token": session_token,
         "call_id": call_id,
         "caller_label": caller_label,
         "order_context": ctx,
@@ -1158,7 +1248,7 @@ def create_session(caller_label: str = "Caller 1") -> Dict[str, Any]:
 def _ensure_session_obj(
     session_id: str, snapshot: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
-    """Recover session object from memory, SQLite DB, or client snapshot."""
+    """Recover trusted session state ONLY from server memory or SQLite DB (never trust client snapshot)."""
     if session_id in SESSIONS and "calls" in SESSIONS[session_id]:
         return SESSIONS[session_id]
 
@@ -1167,60 +1257,7 @@ def _ensure_session_obj(
         SESSIONS[session_id] = db_state
         return db_state
 
-    if not snapshot:
-        raise KeyError(f"Unknown session_id: {session_id}")
-
-    ctx = get_order_context()
-    call_id = str(snapshot.get("call_id") or "call-1")
-    score = int(snapshot.get("risk_score", 10))
-    history = list(snapshot.get("score_history", []))
-    peak = max([score] + [int(p.get("score", score)) for p in history])
-    restored_call: DefenseState = {
-        "session_id": session_id,
-        "call_id": call_id,
-        "call_number": int(snapshot.get("call_number", 1)),
-        "caller_label": str(snapshot.get("caller_label", "Caller 1")),
-        "turn": int(snapshot.get("turn", 0)),
-        "sender": "caller",
-        "original_text": "",
-        "redacted_text": "",
-        "pii_redacted_count": 0,
-        "pii_protected_total": int(snapshot.get("pii_protected_total", 0)),
-        "order_context": ctx,
-        "messages": list(snapshot.get("messages", [])),
-        "risk_score": score,
-        "peak_risk": peak,
-        "score_history": history,
-        "defense_tier": snapshot.get("defense_tier", "OBSERVE"),
-        "nudge_message": snapshot.get("nudge_message"),
-        "safe_reply_chips": list(snapshot.get("safe_reply_chips", [])),
-        "require_bait_consent": bool(snapshot.get("require_bait_consent", False)),
-        "bait_mode_active": bool(snapshot.get("bait_mode_active", False)),
-        "bait_auto_disengaged": bool(snapshot.get("bait_auto_disengaged", False)),
-        "bait_turns": int(snapshot.get("bait_turns", 0)),
-        "benign_streak": int(snapshot.get("benign_streak", 0)),
-        "bait_reply": None,
-        "evidence_ledger": list(snapshot.get("evidence_ledger", [])),
-        "extracted_iocs": list(snapshot.get("extracted_iocs", [])),
-        "web_intel": list(snapshot.get("web_intel", [])),
-        "known_scam_iocs": list(snapshot.get("known_scam_iocs", [])),
-        "previous_calls_note": "",
-        "engine": snapshot.get("engine", "local_fallback"),
-        "fallback_warned": False,
-    }
-    session: Dict[str, Any] = {
-        "session_id": session_id,
-        "order_context": ctx,
-        "active_call_id": call_id,
-        "calls": {call_id: restored_call},
-        "pii_protected_total": int(snapshot.get("pii_protected_total", 0)),
-        "known_scam_iocs": list(snapshot.get("known_scam_iocs", [])),
-        "call_summaries": [],
-        "fallback_warned": False,
-    }
-    _sync_session_aggregates(session, restored_call)
-    SESSIONS[session_id] = session
-    return session
+    raise KeyError(f"Unknown session_id: {session_id}")
 
 
 def start_call(
@@ -1300,13 +1337,18 @@ def set_bait_consent(
     snapshot: Optional[Dict[str, Any]] = None,
     call_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    session = _ensure_session_obj(session_id, snapshot)
-    state = dict(_resolve_call(session, call_id))
-    state["bait_mode_active"] = approved
-    if approved:
-        state["bait_auto_disengaged"] = False
+    if type(approved) is not bool:
+        raise ValueError("approved must be an explicit JSON boolean")
 
-    if approved and state["risk_score"] >= 60:
+    session = _ensure_session_obj(session_id)
+    state = dict(_resolve_call(session, call_id))
+    intervene_th = int(db_get_settings().get("intervene_threshold", 60))
+
+    if approved and state["risk_score"] >= intervene_th:
+        state["bait_mode_active"] = True
+        state["consent_approved"] = True
+        state["consent_timestamp"] = datetime.now(timezone.utc).isoformat()
+        state["bait_auto_disengaged"] = False
         bait_update = bait_persona_node(state)
         state.update(bait_update)
         ledger = list(state.get("evidence_ledger", []))
@@ -1321,7 +1363,10 @@ def set_bait_consent(
         )
         state["evidence_ledger"] = ledger
     else:
-        tier, require_consent = _compute_tier(state["risk_score"], approved)
+        state["bait_mode_active"] = False
+        state["consent_approved"] = False
+        state["consent_timestamp"] = None
+        tier, require_consent = _compute_tier(state["risk_score"], False)
         state["defense_tier"] = tier
         state["require_bait_consent"] = require_consent if not approved else False
         state["bait_reply"] = None

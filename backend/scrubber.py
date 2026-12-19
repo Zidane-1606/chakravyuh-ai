@@ -42,18 +42,19 @@ PATTERNS = [
 
 
 def scrub_pii(text: str, sender: str = "user") -> Dict[str, object]:
-    """Scrub private user PII while preserving scammer IOCs when the caller speaks."""
+    """Scrub private PII from both user and caller messages while preserving scammer UPI IOCs."""
     if not text:
         return {"redacted_text": "", "pii_redacted_count": 0, "redacted_types": []}
-
-    if sender == "caller":
-        return {"redacted_text": text, "pii_redacted_count": 0, "redacted_types": []}
 
     redacted = text
     total_count = 0
     redacted_types: List[str] = []
 
     for label, pattern, replacement in PATTERNS:
+        # Preserve caller UPI handles (e.g. scammer@okaxis) as forensic IOCs while scrubbing
+        # all personal PII (phones, emails, accounts, cards, Aadhaar, PAN, IFSC, OTPs, addresses).
+        if sender == "caller" and label == "UPI_ID":
+            continue
         redacted, count = pattern.subn(replacement, redacted)
         if count > 0:
             total_count += count

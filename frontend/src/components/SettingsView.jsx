@@ -9,7 +9,13 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
     pii_scrubber_enabled: true,
     web_intel_enabled: true,
     auto_bait_prompt: true,
+    custom_rules: [],
   });
+  const [newRule, setNewRule] = useState("");
+  const [adminKey, setAdminKey] = useState(
+    () => localStorage.getItem("chakravyuh_admin_key") || import.meta.env.VITE_ADMIN_KEY || ""
+  );
+  const [authError, setAuthError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
 
@@ -46,21 +52,59 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
     };
   }, [apiBase]);
 
+  const getAdminHeaders = () => {
+    const headers = { "Content-Type": "application/json" };
+    if (adminKey.trim()) headers["X-Admin-Key"] = adminKey.trim();
+    return headers;
+  };
+
+  const handleAdminKeyChange = (val) => {
+    setAdminKey(val);
+    try {
+      if (val.trim()) localStorage.setItem("chakravyuh_admin_key", val.trim());
+      else localStorage.removeItem("chakravyuh_admin_key");
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleAddRule = () => {
+    const trimmed = newRule.trim();
+    if (!trimmed) return;
+    setSettings((s) => {
+      const existing = s.custom_rules || [];
+      if (existing.some((r) => r.toLowerCase() === trimmed.toLowerCase())) return s;
+      return { ...s, custom_rules: [...existing, trimmed] };
+    });
+    setNewRule("");
+  };
+
+  const handleRemoveRule = (idx) => {
+    setSettings((s) => ({
+      ...s,
+      custom_rules: (s.custom_rules || []).filter((_, i) => i !== idx),
+    }));
+  };
+
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     setSaving(true);
+    setAuthError(null);
     try {
       const res = await fetch(`${apiBase}/api/settings`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminHeaders(),
         body: JSON.stringify(settings),
       });
-      if (res.ok) {
-        const updated = await res.json();
-        setSettings((prev) => ({ ...prev, ...updated }));
-        setSavedToast(true);
-        setTimeout(() => setSavedToast(false), 2000);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setAuthError(err.detail || `Failed (${res.status}). Enter valid Admin API Key.`);
+        return;
       }
+      const updated = await res.json();
+      setSettings((prev) => ({ ...prev, ...updated }));
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2000);
     } finally {
       setSaving(false);
     }
@@ -75,10 +119,11 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
     if (!label.trim() || !title.trim() || turns.length === 0) return;
 
     setCreating(true);
+    setAuthError(null);
     try {
       const res = await fetch(`${apiBase}/api/scenarios`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminHeaders(),
         body: JSON.stringify({
           label: label.trim(),
           title: title.trim(),
@@ -86,22 +131,28 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
           turns,
         }),
       });
-      if (res.ok) {
-        const created = await res.json();
-        setCustomScenarios((prev) => [created, ...prev]);
-        setLabel("");
-        setTitle("");
-        setDescription("");
-        setTurnsText("");
-        onScenariosChanged?.();
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setAuthError(err.detail || `Failed (${res.status}). Enter valid Admin API Key.`);
+        return;
       }
+      const created = await res.json();
+      setCustomScenarios((prev) => [created, ...prev]);
+      setLabel("");
+      setTitle("");
+      setDescription("");
+      setTurnsText("");
+      onScenariosChanged?.();
     } finally {
       setCreating(false);
     }
   };
 
   const handleDeleteScenario = async (id) => {
-    const res = await fetch(`${apiBase}/api/scenarios/${id}`, { method: "DELETE" });
+    const res = await fetch(`${apiBase}/api/scenarios/${id}`, {
+      method: "DELETE",
+      headers: getAdminHeaders(),
+    });
     if (res.ok) {
       setCustomScenarios((prev) => prev.filter((s) => s.id !== id));
       onScenariosChanged?.();
@@ -111,15 +162,32 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-6xl mx-auto space-y-4">
-        <Cell raised className="p-4">
-          <h2 className="font-mono-label text-[14px] font-bold text-[#111111] flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-[#FF6B1A]" />
-            <span>DEFENSE POLICY &amp; SCENARIO STUDIO</span>
-          </h2>
-          <p className="text-[13px] text-[#5E5E5E] mt-0.5">
-            Configure live LangGraph risk thresholds, privacy controls, and custom fictional caller scripts.
-          </p>
+        <Cell raised className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-mono-label text-[14px] font-bold text-[#111111] flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-[#FF6B1A]" />
+              <span>DEFENSE POLICY &amp; SCENARIO STUDIO</span>
+            </h2>
+            <p className="text-[13px] text-[#5E5E5E] mt-0.5">
+              Configure live LangGraph risk thresholds, custom watchlist rules, and caller scripts.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              value={adminKey}
+              onChange={(e) => handleAdminKeyChange(e.target.value)}
+              placeholder="Admin API Key (X-Admin-Key)"
+              className="px-3 py-1.5 bg-white border border-[#111111] font-mono text-[12px] text-[#111111] placeholder:text-[#5E5E5E]"
+            />
+          </div>
         </Cell>
+
+        {authError && (
+          <div className="p-3 bg-[#DC2626] text-white border border-[#111111] font-mono text-[12px]">
+            {authError}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Cell brackets raised className="p-5">
@@ -208,6 +276,48 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
                     </label>
                   ))}
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#BDBDBD] space-y-2">
+                <div className="font-mono-label text-[11px] font-bold text-[#111111]">
+                  CUSTOM WATCHLIST RULES (+20 RISK IF MATCHED)
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newRule}
+                    onChange={(e) => setNewRule(e.target.value)}
+                    placeholder="e.g. gift card, crypto wallet, courier insurance"
+                    className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-[#111111] text-[13px] text-[#111111] placeholder:text-[#5E5E5E]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddRule}
+                    className="px-3 py-1.5 bg-[#111111] text-white border border-[#111111] font-mono-label text-[11px] font-bold cursor-pointer"
+                  >
+                    ADD
+                  </button>
+                </div>
+                {(settings.custom_rules || []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(settings.custom_rules || []).map((rule, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 bg-[#EDEDED] border border-[#111111] font-mono text-[11px] text-[#111111]"
+                      >
+                        {rule}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRule(idx)}
+                          className="text-[#DC2626] font-bold cursor-pointer"
+                          aria-label={`Remove rule ${rule}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button

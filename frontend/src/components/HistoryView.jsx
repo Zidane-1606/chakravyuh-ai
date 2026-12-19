@@ -37,9 +37,25 @@ export default function HistoryView({ apiBase, onOpenSession }) {
     fetchSessions();
   }, [fetchSessions]);
 
+  const getAuthHeaders = (sessionId) => {
+    const headers = {};
+    try {
+      const tokens = JSON.parse(localStorage.getItem("chakravyuh_session_tokens") || "{}");
+      if (tokens[sessionId]) headers["X-Session-Token"] = tokens[sessionId];
+      const adminKey = localStorage.getItem("chakravyuh_admin_key") || import.meta.env.VITE_ADMIN_KEY || "";
+      if (adminKey) headers["X-Admin-Key"] = adminKey;
+    } catch {
+      // ignore
+    }
+    return headers;
+  };
+
   const handleDelete = async (sessionId) => {
     try {
-      const res = await fetch(`${apiBase}/api/session/${sessionId}`, { method: "DELETE" });
+      const res = await fetch(`${apiBase}/api/session/${sessionId}`, {
+        method: "DELETE",
+        headers: getAuthHeaders(sessionId),
+      });
       if (res.ok) setSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
     } catch {
       // ignore
@@ -48,7 +64,9 @@ export default function HistoryView({ apiBase, onOpenSession }) {
 
   const handleDownload = async (sessionId) => {
     try {
-      const res = await fetch(`${apiBase}/api/session/${sessionId}/report`);
+      const res = await fetch(`${apiBase}/api/session/${sessionId}/report`, {
+        headers: getAuthHeaders(sessionId),
+      });
       if (!res.ok) return;
       const data = await res.json();
       const blob = new Blob([data.summary_markdown || ""], { type: "text/markdown;charset=utf-8" });

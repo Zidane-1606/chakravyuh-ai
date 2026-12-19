@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -13,6 +14,11 @@ _LOCAL_DB = Path(__file__).resolve().parent / "chakravyuh.db"
 
 
 def _get_db_path() -> Path:
+    override = os.getenv("CHAKRAVYUH_DB_PATH", "").strip()
+    if override:
+        p = Path(override)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
     try:
         _LOCAL_DB.parent.mkdir(parents=True, exist_ok=True)
         return _LOCAL_DB
@@ -38,6 +44,10 @@ def _compute_verdict(risk_score: int) -> str:
     return "BENIGN / VERIFIED LEGITIMATE INTERACTION"
 
 
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def init_db() -> None:
     with _connect() as conn:
         conn.execute(
@@ -51,6 +61,8 @@ def init_db() -> None:
                 defense_tier TEXT NOT NULL DEFAULT 'OBSERVE',
                 pii_protected_total INTEGER NOT NULL DEFAULT 0,
                 bait_mode_active INTEGER NOT NULL DEFAULT 0,
+                bait_ever_activated INTEGER NOT NULL DEFAULT 0,
+                ioc_list_json TEXT NOT NULL DEFAULT '[]',
                 verdict TEXT NOT NULL,
                 state_json TEXT NOT NULL,
                 created_at TEXT NOT NULL,
@@ -58,6 +70,20 @@ def init_db() -> None:
             )
             """
         )
+        # Migrate existing DBs safely if new columns are missing
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+        }
+        if "bait_ever_activated" not in cols:
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN bait_ever_activated INTEGER NOT NULL DEFAULT 0"
+            )
+        if "ioc_list_json" not in cols:
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN ioc_list_json TEXT NOT NULL DEFAULT '[]'"
+            )
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS settings (
@@ -99,27 +125,48 @@ def init_db() -> None:
         conn.commit()
 
 
+def _has_historical_bait(state: Dict[str, Any]) -> bool:
+    if state.get("bait_mode_active") or state.get("bait_auto_disengaged"):
+        return True
+    if int(state.get("bait_turns", 0)) > 0:
+        return True
+    for c in state.get("calls", {}).values():
+        if (
+            c.get("bait_mode_active")
+            or c.get("bait_auto_disengaged")
+            or int(c.get("bait_turns", 0)) > 0
+        ):
+            return True
+    return False
+
+
 def save_session(state: Dict[str, Any]) -> None:
     init_db()
     now = _utc_now()
     session_id = state["session_id"]
     risk_score = int(state.get("risk_score", 10))
     peak_risk = int(state.get("peak_risk", risk_score))
-    verdict = _compute_verdict(risk_score)
+    verdict = _compute_verdict(peak_risk)
     state_json = json.dumps(state, ensure_ascii=False)
+    iocs_json = json.dumps(list(state.get("extracted_iocs", [])), ensure_ascii=False)
+    bait_ever = 1 if _has_historical_bait(state) else 0
 
     with _connect() as conn:
         existing = conn.execute(
-            "SELECT created_at FROM sessions WHERE session_id = ?", (session_id,)
+            "SELECT created_at, bait_ever_activated FROM sessions WHERE session_id = ?",
+            (session_id,),
         ).fetchone()
         created_at = existing["created_at"] if existing else now
+        if existing and existing["bait_ever_activated"]:
+            bait_ever = 1
         conn.execute(
             """
             INSERT INTO sessions (
                 session_id, caller_label, turn, risk_score, peak_risk,
                 defense_tier, pii_protected_total, bait_mode_active,
+                bait_ever_activated, ioc_list_json,
                 verdict, state_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(session_id) DO UPDATE SET
                 caller_label = excluded.caller_label,
                 turn = excluded.turn,
@@ -128,6 +175,8 @@ def save_session(state: Dict[str, Any]) -> None:
                 defense_tier = excluded.defense_tier,
                 pii_protected_total = excluded.pii_protected_total,
                 bait_mode_active = excluded.bait_mode_active,
+                bait_ever_activated = MAX(sessions.bait_ever_activated, excluded.bait_ever_activated),
+                ioc_list_json = excluded.ioc_list_json,
                 verdict = excluded.verdict,
                 state_json = excluded.state_json,
                 updated_at = excluded.updated_at
@@ -141,6 +190,8 @@ def save_session(state: Dict[str, Any]) -> None:
                 str(state.get("defense_tier", "OBSERVE")),
                 int(state.get("pii_protected_total", 0)),
                 1 if state.get("bait_mode_active") else 0,
+                bait_ever,
+                iocs_json,
                 verdict,
                 state_json,
                 created_at,
@@ -165,45 +216,64 @@ def get_session(session_id: str) -> Optional[Dict[str, Any]]:
         return data
 
 
-def list_sessions(
+def _build_session_where(search: str, tier: str) -> tuple[str, List[Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+
+    tier_filter = tier.strip().upper()
+    if tier_filter:
+        clauses.append("UPPER(defense_tier) = ?")
+        params.append(tier_filter)
+
+    q = search.strip().lower()
+    if q:
+        like = f"%{_escape_like(q)}%"
+        clauses.append(
+            "("
+            "LOWER(session_id) LIKE ? ESCAPE '\\' OR "
+            "LOWER(caller_label) LIKE ? ESCAPE '\\' OR "
+            "LOWER(verdict) LIKE ? ESCAPE '\\' OR "
+            "LOWER(ioc_list_json) LIKE ? ESCAPE '\\'"
+            ")"
+        )
+        params.extend([like, like, like, like])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where_sql, params
+
+
+def list_sessions_paginated(
     limit: int = 50,
+    offset: int = 0,
     search: str = "",
     tier: str = "",
-) -> List[Dict[str, Any]]:
+) -> Dict[str, Any]:
     init_db()
+    where_sql, params = _build_session_where(search, tier)
+
     with _connect() as conn:
+        total_row = conn.execute(
+            f"SELECT COUNT(*) AS cnt FROM sessions {where_sql}",
+            tuple(params),
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+
         rows = conn.execute(
-            """
+            f"""
             SELECT session_id, caller_label, turn, risk_score, peak_risk,
                    defense_tier, pii_protected_total, bait_mode_active,
-                   verdict, state_json, created_at, updated_at
+                   bait_ever_activated, ioc_list_json, verdict, created_at, updated_at
             FROM sessions
+            {where_sql}
             ORDER BY updated_at DESC
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            (limit,),
+            tuple(params + [limit, offset]),
         ).fetchall()
 
     results: List[Dict[str, Any]] = []
-    q = search.strip().lower()
-    tier_filter = tier.strip().upper()
-
     for row in rows:
-        if tier_filter and row["defense_tier"].upper() != tier_filter:
-            continue
-        state = json.loads(row["state_json"])
-        iocs = state.get("extracted_iocs", [])
-        if q:
-            haystack = " ".join(
-                [
-                    row["session_id"],
-                    row["caller_label"],
-                    row["verdict"],
-                    " ".join(iocs),
-                ]
-            ).lower()
-            if q not in haystack:
-                continue
+        iocs = json.loads(row["ioc_list_json"] or "[]")
         results.append(
             {
                 "session_id": row["session_id"],
@@ -214,6 +284,7 @@ def list_sessions(
                 "defense_tier": row["defense_tier"],
                 "pii_protected_total": row["pii_protected_total"],
                 "bait_mode_active": bool(row["bait_mode_active"]),
+                "bait_ever_activated": bool(row["bait_ever_activated"]),
                 "verdict": row["verdict"],
                 "ioc_count": len(iocs),
                 "extracted_iocs": iocs,
@@ -221,7 +292,23 @@ def list_sessions(
                 "updated_at": row["updated_at"],
             }
         )
-    return results
+    return {
+        "sessions": results,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+def list_sessions(
+    limit: int = 50,
+    offset: int = 0,
+    search: str = "",
+    tier: str = "",
+) -> List[Dict[str, Any]]:
+    return list_sessions_paginated(
+        limit=limit, offset=offset, search=search, tier=tier
+    )["sessions"]
 
 
 def delete_session(session_id: str) -> bool:
@@ -234,78 +321,120 @@ def delete_session(session_id: str) -> bool:
 
 def get_dashboard_stats() -> Dict[str, Any]:
     init_db()
-    sessions = list_sessions(limit=200)
-    active_sessions = [s for s in sessions if s["turn"] > 0]
-    total_sessions = len(active_sessions)
-    scams_blocked = sum(1 for s in active_sessions if s["peak_risk"] >= 60)
-    genuine_cleared = sum(
-        1 for s in active_sessions if s["risk_score"] < 30 and s["peak_risk"] < 60
-    )
-    bait_activations = sum(1 for s in active_sessions if s["bait_mode_active"])
-    pii_protected = sum(s["pii_protected_total"] for s in active_sessions)
+    with _connect() as conn:
+        agg = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_sessions,
+                COALESCE(SUM(CASE WHEN peak_risk >= 60 THEN 1 ELSE 0 END), 0) AS scams_blocked,
+                COALESCE(SUM(CASE WHEN risk_score < 30 AND peak_risk < 60 THEN 1 ELSE 0 END), 0) AS genuine_cleared,
+                COALESCE(SUM(CASE WHEN bait_mode_active = 1 THEN 1 ELSE 0 END), 0) AS active_bait_sessions,
+                COALESCE(SUM(CASE WHEN bait_ever_activated = 1 THEN 1 ELSE 0 END), 0) AS bait_activations,
+                COALESCE(SUM(pii_protected_total), 0) AS pii_protected_total,
+                COALESCE(ROUND(AVG(peak_risk)), 0) AS avg_peak_risk
+            FROM sessions
+            WHERE turn > 0
+            """
+        ).fetchone()
+
+        ioc_rows = conn.execute(
+            "SELECT ioc_list_json FROM sessions WHERE turn > 0"
+        ).fetchall()
+
+        recent_rows = conn.execute(
+            """
+            SELECT session_id, caller_label, turn, risk_score, peak_risk,
+                   defense_tier, pii_protected_total, bait_mode_active,
+                   bait_ever_activated, ioc_list_json, verdict, created_at, updated_at
+            FROM sessions
+            WHERE turn > 0
+            ORDER BY updated_at DESC
+            LIMIT 6
+            """
+        ).fetchall()
 
     all_iocs: set[str] = set()
-    for s in active_sessions:
-        for ioc in s.get("extracted_iocs", []):
+    for r in ioc_rows:
+        for ioc in json.loads(r["ioc_list_json"] or "[]"):
             all_iocs.add(ioc)
 
-    avg_peak_risk = (
-        round(sum(s["peak_risk"] for s in active_sessions) / total_sessions)
-        if total_sessions
-        else 0
-    )
+    recent_sessions: List[Dict[str, Any]] = []
+    for row in recent_rows:
+        iocs = json.loads(row["ioc_list_json"] or "[]")
+        recent_sessions.append(
+            {
+                "session_id": row["session_id"],
+                "caller_label": row["caller_label"],
+                "turn": row["turn"],
+                "risk_score": row["risk_score"],
+                "peak_risk": row["peak_risk"],
+                "defense_tier": row["defense_tier"],
+                "pii_protected_total": row["pii_protected_total"],
+                "bait_mode_active": bool(row["bait_mode_active"]),
+                "bait_ever_activated": bool(row["bait_ever_activated"]),
+                "verdict": row["verdict"],
+                "ioc_count": len(iocs),
+                "extracted_iocs": iocs,
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+        )
 
     return {
-        "total_sessions": total_sessions,
-        "scams_blocked": scams_blocked,
-        "genuine_cleared": genuine_cleared,
-        "bait_activations": bait_activations,
-        "pii_protected_total": pii_protected,
+        "scope": "lifetime",
+        "total_sessions": int(agg["total_sessions"]),
+        "scams_blocked": int(agg["scams_blocked"]),
+        "genuine_cleared": int(agg["genuine_cleared"]),
+        "active_bait_sessions": int(agg["active_bait_sessions"]),
+        "bait_activations": int(agg["bait_activations"]),
+        "pii_protected_total": int(agg["pii_protected_total"]),
         "unique_iocs_count": len(all_iocs),
-        "avg_peak_risk": avg_peak_risk,
-        "recent_sessions": active_sessions[:6],
+        "avg_peak_risk": int(agg["avg_peak_risk"]),
+        "recent_sessions": recent_sessions,
     }
 
 
 def get_all_intel() -> Dict[str, Any]:
     init_db()
+    ioc_records: List[Dict[str, Any]] = []
+    web_intel_records: List[Dict[str, Any]] = []
+
     with _connect() as conn:
-        rows = conn.execute(
+        cur = conn.execute(
             """
             SELECT session_id, caller_label, defense_tier, risk_score, peak_risk,
                    state_json, updated_at
             FROM sessions
             WHERE turn > 0
             ORDER BY updated_at DESC
-            LIMIT 100
             """
-        ).fetchall()
-
-    ioc_records: List[Dict[str, Any]] = []
-    web_intel_records: List[Dict[str, Any]] = []
-
-    for row in rows:
-        state = json.loads(row["state_json"])
-        for ioc in state.get("extracted_iocs", []):
-            ioc_records.append(
-                {
-                    "ioc": ioc,
-                    "session_id": row["session_id"],
-                    "caller_label": row["caller_label"],
-                    "defense_tier": row["defense_tier"],
-                    "peak_risk": row["peak_risk"],
-                    "updated_at": row["updated_at"],
-                }
-            )
-        for intel in state.get("web_intel", []):
-            web_intel_records.append(
-                {
-                    **intel,
-                    "session_id": row["session_id"],
-                    "caller_label": row["caller_label"],
-                    "updated_at": row["updated_at"],
-                }
-            )
+        )
+        while True:
+            batch = cur.fetchmany(100)
+            if not batch:
+                break
+            for row in batch:
+                state = json.loads(row["state_json"])
+                for ioc in state.get("extracted_iocs", []):
+                    ioc_records.append(
+                        {
+                            "ioc": ioc,
+                            "session_id": row["session_id"],
+                            "caller_label": row["caller_label"],
+                            "defense_tier": row["defense_tier"],
+                            "peak_risk": row["peak_risk"],
+                            "updated_at": row["updated_at"],
+                        }
+                    )
+                for intel in state.get("web_intel", []):
+                    web_intel_records.append(
+                        {
+                            **intel,
+                            "session_id": row["session_id"],
+                            "caller_label": row["caller_label"],
+                            "updated_at": row["updated_at"],
+                        }
+                    )
 
     return {
         "ioc_records": ioc_records,
@@ -339,8 +468,22 @@ def update_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     pii_enabled = bool(payload.get("pii_scrubber_enabled", current["pii_scrubber_enabled"]))
     web_enabled = bool(payload.get("web_intel_enabled", current["web_intel_enabled"]))
     auto_bait = bool(payload.get("auto_bait_prompt", current["auto_bait_prompt"]))
-    custom_rules = payload.get("custom_rules", current["custom_rules"])
-    if not isinstance(custom_rules, list):
+
+    raw_rules = payload.get("custom_rules", current["custom_rules"])
+    if isinstance(raw_rules, list):
+        clean_rules: List[str] = []
+        seen: set[str] = set()
+        for r in raw_rules:
+            if not isinstance(r, str):
+                continue
+            cleaned = r.strip()[:120]
+            if cleaned and cleaned.lower() not in seen:
+                seen.add(cleaned.lower())
+                clean_rules.append(cleaned)
+            if len(clean_rules) >= 20:
+                break
+        custom_rules = clean_rules
+    else:
         custom_rules = current["custom_rules"]
 
     now = _utc_now()

@@ -27,6 +27,37 @@ const API_BASE = (
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
 ).replace(/\/$/, "");
 
+function getStoredTokens() {
+  try {
+    return JSON.parse(localStorage.getItem("chakravyuh_session_tokens") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveSessionToken(sid, token) {
+  if (!sid || !token) return;
+  try {
+    const map = getStoredTokens();
+    map[sid] = token;
+    localStorage.setItem("chakravyuh_session_tokens", JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSessionAuthHeaders(sid, tokenOverride = null) {
+  const headers = { "Content-Type": "application/json" };
+  const tok = tokenOverride || (sid ? getStoredTokens()[sid] : null);
+  if (tok) headers["X-Session-Token"] = tok;
+  const adminKey =
+    localStorage.getItem("chakravyuh_admin_key") ||
+    import.meta.env.VITE_ADMIN_KEY ||
+    "";
+  if (adminKey) headers["X-Admin-Key"] = adminKey;
+  return headers;
+}
+
 const NAV_ITEMS = [
   { id: "home", label: "HOME", icon: Home },
   { id: "simulator", label: "SIMULATOR", icon: Terminal },
@@ -47,6 +78,7 @@ export default function App() {
   const [scripts, setScripts] = useState({});
   const [orderContext, setOrderContext] = useState(null);
   const [sessionId, setSessionId] = useState(null);
+  const [sessionToken, setSessionToken] = useState(null);
   const [activeCallId, setActiveCallId] = useState("call-1");
   const [callsSummary, setCallsSummary] = useState([]);
   const [callsMap, setCallsMap] = useState({});
@@ -138,6 +170,10 @@ export default function App() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setSessionId(data.session_id);
+      if (data.session_token) {
+        setSessionToken(data.session_token);
+        saveSessionToken(data.session_id, data.session_token);
+      }
       if (data.call_id) setActiveCallId(data.call_id);
       if (data.calls) setCallsSummary(data.calls);
       if (data.order_context) setOrderContext(data.order_context);
@@ -243,7 +279,7 @@ export default function App() {
           `${API_BASE}/api/session/${targetSessionId}/call/start`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getSessionAuthHeaders(targetSessionId, sessionToken),
             body: JSON.stringify({ caller_label: label }),
           }
         );
@@ -304,10 +340,13 @@ export default function App() {
     async (id) => {
       setErrorBanner(null);
       try {
-        const res = await fetch(`${API_BASE}/api/session/${id}`);
+        const res = await fetch(`${API_BASE}/api/session/${id}`, {
+          headers: getSessionAuthHeaders(id),
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         setSessionId(data.session_id);
+        setSessionToken(getStoredTokens()[data.session_id] || null);
         setPiiProtectedTotal(data.pii_protected_total || 0);
         if (data.calls) {
           setCallsMap(data.calls);
@@ -394,12 +433,11 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/api/session/${sessionId}/message`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSessionAuthHeaders(sessionId, sessionToken),
         body: JSON.stringify({
           sender,
           text,
           call_id: activeCallId,
-          snapshot: buildSnapshot(),
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -450,6 +488,7 @@ export default function App() {
       const started = await startFreshSession("Caller 1");
       if (!started?.session_id) return;
       const sid = started.session_id;
+      const tok = started.session_token || null;
       let cid = started.call_id || "call-1";
       let localMsgs = [];
 
@@ -457,7 +496,7 @@ export default function App() {
       for (let i = 0; i < script1.length; i += 1) {
         const res = await fetch(`${API_BASE}/api/session/${sid}/message`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getSessionAuthHeaders(sid, tok),
           body: JSON.stringify({ sender: "caller", text: script1[i], call_id: cid }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -473,7 +512,7 @@ export default function App() {
 
       const baitRes = await fetch(`${API_BASE}/api/session/${sid}/bait-consent`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSessionAuthHeaders(sid, tok),
         body: JSON.stringify({ approved: true, call_id: cid }),
       });
       if (baitRes.ok) {
@@ -496,7 +535,7 @@ export default function App() {
         for (let j = 0; j < script2.length; j += 1) {
           const res2 = await fetch(`${API_BASE}/api/session/${sid}/message`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getSessionAuthHeaders(sid, tok),
             body: JSON.stringify({ sender: "caller", text: script2[j], call_id: cid }),
           });
           if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
@@ -527,11 +566,10 @@ export default function App() {
         `${API_BASE}/api/session/${sessionId}/bait-consent`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getSessionAuthHeaders(sessionId, sessionToken),
           body: JSON.stringify({
             approved,
             call_id: activeCallId,
-            snapshot: buildSnapshot(),
           }),
         }
       );
@@ -566,8 +604,8 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/api/session/${sessionId}/report`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snapshot: buildSnapshot() }),
+        headers: getSessionAuthHeaders(sessionId, sessionToken),
+        body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();

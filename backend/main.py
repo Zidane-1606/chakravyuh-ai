@@ -1,13 +1,23 @@
-"""FastAPI + WebSocket server for Chakravyuh AI (local + Vercel serverless ready)."""
+"""FastAPI + WebSocket server for Chakravyuh AI (local + production auth ready)."""
 
 from __future__ import annotations
 
+import hmac
 import os
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 try:
     from backend.agent import (
@@ -29,7 +39,7 @@ try:
         get_settings,
         init_db,
         list_custom_scenarios,
-        list_sessions,
+        list_sessions_paginated,
         update_settings,
     )
     from backend.mock_data import DEMO_SCRIPTS, get_order_context
@@ -53,7 +63,7 @@ except ImportError:
         get_settings,
         init_db,
         list_custom_scenarios,
-        list_sessions,
+        list_sessions_paginated,
         update_settings,
     )
     from mock_data import DEMO_SCRIPTS, get_order_context
@@ -72,7 +82,7 @@ app.add_middleware(
     allow_origins=_DEFAULT_ORIGINS + _EXTRA_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-Session-Token", "X-Admin-Key"],
 )
 
 
@@ -85,30 +95,113 @@ async def security_headers_middleware(request: Request, call_next):
     return response
 
 
+# --- Auth & Authorization Helpers ---
+
+def _get_admin_key() -> str:
+    return os.getenv("ADMIN_API_KEY", "").strip()
+
+
+def _is_strict_auth_mode() -> bool:
+    return (
+        os.getenv("REQUIRE_AUTH", "false").strip().lower() == "true"
+        or os.getenv("ENVIRONMENT", "").strip().lower() == "production"
+    )
+
+
+def _extract_bearer(authorization: Optional[str]) -> str:
+    if not authorization:
+        return ""
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return ""
+
+
+def _is_valid_admin(
+    x_admin_key: Optional[str] = None,
+    authorization: Optional[str] = None,
+) -> bool:
+    configured = _get_admin_key()
+    if not configured:
+        return False
+    candidate = (x_admin_key or "").strip() or _extract_bearer(authorization)
+    if not candidate:
+        return False
+    return hmac.compare_digest(candidate, configured)
+
+
+def require_admin(
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    if not _get_admin_key():
+        raise HTTPException(
+            status_code=403,
+            detail="Admin operations require ADMIN_API_KEY to be configured",
+        )
+    if not _is_valid_admin(x_admin_key, authorization):
+        raise HTTPException(status_code=401, detail="Invalid or missing admin credentials")
+
+
+def require_admin_if_strict(
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    if _is_strict_auth_mode():
+        require_admin(x_admin_key=x_admin_key, authorization=authorization)
+
+
+def _authorize_session(
+    session_id: str,
+    x_session_token: Optional[str] = None,
+    x_admin_key: Optional[str] = None,
+    authorization: Optional[str] = None,
+) -> Dict[str, Any]:
+    session = SESSIONS.get(session_id) or db_get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if _is_valid_admin(x_admin_key, authorization):
+        return session
+
+    expected_token = str(session.get("session_token", "")).strip()
+    provided_token = (x_session_token or "").strip()
+    if not expected_token or not provided_token:
+        raise HTTPException(status_code=403, detail="Unauthorized session access")
+    if not hmac.compare_digest(provided_token, expected_token):
+        raise HTTPException(status_code=403, detail="Unauthorized session access")
+    return session
+
+
+def _sanitize_session_for_response(session: Dict[str, Any]) -> Dict[str, Any]:
+    clean = dict(session)
+    clean.pop("session_token", None)
+    return clean
+
+
+# --- Request Schemas ---
+
 class StartSessionRequest(BaseModel):
     caller_label: str = Field(default="Caller 1")
 
 
 class StartCallRequest(BaseModel):
     caller_label: str = Field(default="Caller 2")
-    snapshot: Optional[Dict[str, Any]] = None
 
 
 class MessageRequest(BaseModel):
     sender: Literal["caller", "user"]
     text: str = Field(min_length=1, max_length=2000)
     call_id: Optional[str] = None
-    snapshot: Optional[Dict[str, Any]] = None
 
 
 class BaitConsentRequest(BaseModel):
-    approved: bool
+    approved: StrictBool
     call_id: Optional[str] = None
-    snapshot: Optional[Dict[str, Any]] = None
 
 
 class ReportRequest(BaseModel):
-    snapshot: Optional[Dict[str, Any]] = None
+    pass
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -126,6 +219,8 @@ class CreateScenarioRequest(BaseModel):
     description: str = Field(default="", max_length=300)
     turns: List[str] = Field(min_length=1, max_length=10)
 
+
+# --- Public & Simulation Endpoints ---
 
 @app.get("/")
 def root():
@@ -145,6 +240,7 @@ def health_check():
         "service": "Chakravyuh AI",
         "simulation_mode": sim_mode,
         "live_intel": live_intel,
+        "auth_configured": bool(_get_admin_key()),
         "integrations": {
             "olostep": live_intel,
             "gemini": gemini_ok,
@@ -170,54 +266,42 @@ def demo_scripts():
     }
 
 
-@app.get("/api/dashboard/stats")
+# --- Dashboard & Admin Endpoints ---
+
+@app.get("/api/dashboard/stats", dependencies=[Depends(require_admin_if_strict)])
 def dashboard_stats():
     return get_dashboard_stats()
 
 
-@app.get("/api/sessions")
+@app.get("/api/sessions", dependencies=[Depends(require_admin_if_strict)])
 def get_sessions(
     search: str = Query(default=""),
     tier: str = Query(default=""),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ):
-    return {"sessions": list_sessions(limit=limit, search=search, tier=tier)}
+    return list_sessions_paginated(
+        limit=limit, offset=offset, search=search, tier=tier
+    )
 
 
-@app.get("/api/session/{session_id}")
-def get_single_session(session_id: str):
-    session = SESSIONS.get(session_id) or db_get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-    return session
-
-
-@app.delete("/api/session/{session_id}")
-def remove_session(session_id: str):
-    SESSIONS.pop(session_id, None)
-    deleted = db_delete_session(session_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Session not found")
-    return {"deleted": True, "session_id": session_id}
-
-
-@app.get("/api/intel")
+@app.get("/api/intel", dependencies=[Depends(require_admin_if_strict)])
 def threat_intel_vault():
     return get_all_intel()
 
 
-@app.get("/api/settings")
+@app.get("/api/settings", dependencies=[Depends(require_admin_if_strict)])
 def read_settings():
     return get_settings()
 
 
-@app.put("/api/settings")
+@app.put("/api/settings", dependencies=[Depends(require_admin)])
 def save_settings(req: SettingsUpdateRequest):
     payload = {k: v for k, v in req.model_dump().items() if v is not None}
     return update_settings(payload)
 
 
-@app.get("/api/scenarios")
+@app.get("/api/scenarios", dependencies=[Depends(require_admin_if_strict)])
 def get_scenarios():
     return {
         "builtin": DEMO_SCRIPTS,
@@ -225,7 +309,7 @@ def get_scenarios():
     }
 
 
-@app.post("/api/scenarios")
+@app.post("/api/scenarios", dependencies=[Depends(require_admin)])
 def add_scenario(req: CreateScenarioRequest):
     if req.label.strip() in {"Caller 1", "Caller 2"}:
         raise HTTPException(
@@ -240,7 +324,7 @@ def add_scenario(req: CreateScenarioRequest):
     )
 
 
-@app.delete("/api/scenarios/{scenario_id}")
+@app.delete("/api/scenarios/{scenario_id}", dependencies=[Depends(require_admin)])
 def remove_scenario(scenario_id: str):
     deleted = delete_custom_scenario(scenario_id)
     if not deleted:
@@ -248,31 +332,88 @@ def remove_scenario(scenario_id: str):
     return {"deleted": True, "id": scenario_id}
 
 
+# --- Session-Scoped Endpoints ---
+
 @app.post("/api/session/start")
 def start_session(req: StartSessionRequest):
     return create_session(caller_label=req.caller_label)
 
 
+@app.get("/api/session/{session_id}")
+def get_single_session(
+    session_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    session = _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
+    return _sanitize_session_for_response(session)
+
+
+@app.delete("/api/session/{session_id}")
+def remove_session(
+    session_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
+    SESSIONS.pop(session_id, None)
+    deleted = db_delete_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"deleted": True, "session_id": session_id}
+
+
 @app.post("/api/session/{session_id}/call/start")
-def start_new_call(session_id: str, req: StartCallRequest):
+def start_new_call(
+    session_id: str,
+    req: StartCallRequest,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
     try:
-        return start_call(
-            session_id=session_id,
-            caller_label=req.caller_label,
-            snapshot=req.snapshot,
-        )
+        return start_call(session_id=session_id, caller_label=req.caller_label)
     except KeyError:
         raise HTTPException(status_code=404, detail="Session not found")
 
 
 @app.post("/api/session/{session_id}/message")
-def send_message(session_id: str, req: MessageRequest):
+def send_message(
+    session_id: str,
+    req: MessageRequest,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
     try:
         return process_message(
             session_id=session_id,
             sender=req.sender,
             text=req.text,
-            snapshot=req.snapshot,
             call_id=req.call_id,
         )
     except KeyError:
@@ -282,14 +423,27 @@ def send_message(session_id: str, req: MessageRequest):
 
 
 @app.post("/api/session/{session_id}/bait-consent")
-def update_bait_consent(session_id: str, req: BaitConsentRequest):
+def update_bait_consent(
+    session_id: str,
+    req: BaitConsentRequest,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
     try:
         return set_bait_consent(
             session_id=session_id,
             approved=req.approved,
-            snapshot=req.snapshot,
             call_id=req.call_id,
         )
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
     except KeyError:
         raise HTTPException(status_code=404, detail="Session not found")
     except Exception:
@@ -297,7 +451,18 @@ def update_bait_consent(session_id: str, req: BaitConsentRequest):
 
 
 @app.get("/api/session/{session_id}/report")
-def incident_report_get(session_id: str):
+def incident_report_get(
+    session_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
     try:
         return get_incident_report(session_id=session_id)
     except KeyError:
@@ -305,25 +470,60 @@ def incident_report_get(session_id: str):
 
 
 @app.post("/api/session/{session_id}/report")
-def incident_report_post(session_id: str, req: ReportRequest):
+def incident_report_post(
+    session_id: str,
+    req: Optional[ReportRequest] = None,
+    x_session_token: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    _authorize_session(
+        session_id,
+        x_session_token=x_session_token,
+        x_admin_key=x_admin_key,
+        authorization=authorization,
+    )
     try:
-        return get_incident_report(session_id=session_id, snapshot=req.snapshot)
+        return get_incident_report(session_id=session_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Session not found")
 
 
 @app.websocket("/ws/{session_id}")
 async def session_websocket(websocket: WebSocket, session_id: str):
+    token = websocket.query_params.get("token") or websocket.headers.get("x-session-token")
+    admin_key = websocket.headers.get("x-admin-key")
+    auth_header = websocket.headers.get("authorization")
+
+    try:
+        _authorize_session(
+            session_id,
+            x_session_token=token,
+            x_admin_key=admin_key,
+            authorization=auth_header,
+        )
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
     try:
         while True:
             payload = await websocket.receive_json()
+            if not isinstance(payload, dict):
+                await websocket.send_json({"error": "Invalid JSON payload"})
+                continue
+
             action = payload.get("action", "message")
-            snapshot = payload.get("snapshot")
             call_id = payload.get("call_id")
 
             if action == "message":
-                sender = payload.get("sender", "caller")
+                sender = payload.get("sender")
+                if sender not in {"caller", "user"}:
+                    await websocket.send_json(
+                        {"error": "Invalid sender. Must be 'caller' or 'user'."}
+                    )
+                    continue
                 text = str(payload.get("text", "")).strip()
                 if not text:
                     await websocket.send_json({"error": "Empty message"})
@@ -332,17 +532,22 @@ async def session_websocket(websocket: WebSocket, session_id: str):
                     session_id=session_id,
                     sender=sender,
                     text=text,
-                    snapshot=snapshot,
                     call_id=call_id,
                 )
                 await websocket.send_json(result)
 
             elif action == "bait_consent":
-                approved = bool(payload.get("approved", False))
+                approved = payload.get("approved")
+                if type(approved) is not bool:
+                    await websocket.send_json(
+                        {
+                            "error": "Invalid consent payload. 'approved' must be a JSON boolean."
+                        }
+                    )
+                    continue
                 result = set_bait_consent(
                     session_id=session_id,
                     approved=approved,
-                    snapshot=snapshot,
                     call_id=call_id,
                 )
                 await websocket.send_json(result)
