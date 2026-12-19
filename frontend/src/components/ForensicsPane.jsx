@@ -1,47 +1,19 @@
 import { useState } from "react";
-import { FileDown, ExternalLink, Copy, Check } from "lucide-react";
+import { FileText, ExternalLink, Copy, Check } from "lucide-react";
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
+  LineChart,
+  Line,
   XAxis,
   YAxis,
   Tooltip,
   ReferenceLine,
 } from "recharts";
+import Cell from "./Cell";
+import RiskGauge from "./RiskGauge";
+import SectionLabel from "./SectionLabel";
 
-function getRiskTheme(score, tier) {
-  if (tier === "BAIT") {
-    return {
-      text: "text-cyan-400",
-      stroke: "#22d3ee",
-      fill: "#06b6d4",
-      bar: "bg-cyan-400",
-    };
-  }
-  if (score >= 60) {
-    return {
-      text: "text-red-400",
-      stroke: "#f87171",
-      fill: "#ef4444",
-      bar: "bg-red-500",
-    };
-  }
-  if (score >= 30) {
-    return {
-      text: "text-amber-400",
-      stroke: "#fbbf24",
-      fill: "#f59e0b",
-      bar: "bg-amber-400",
-    };
-  }
-  return {
-    text: "text-zinc-100",
-    stroke: "#22d3ee",
-    fill: "#06b6d4",
-    bar: "bg-cyan-400",
-  };
-}
+const CALL_LINE_COLORS = ["#16A34A", "#7C3AED", "#D97706", "#DC2626"];
 
 export default function ForensicsPane({
   riskScore,
@@ -50,22 +22,62 @@ export default function ForensicsPane({
   extractedIocs,
   webIntel,
   evidenceLedger,
-  onDownloadReport,
+  calls,
+  allCallsIocs,
+  allCallsLedger,
+  liveIntel,
+  onOpenReportModal,
   isExporting,
   hasMessages,
 }) {
   const [copiedIoc, setCopiedIoc] = useState(null);
-  const theme = getRiskTheme(riskScore, defenseTier);
+  const [showAllCalls, setShowAllCalls] = useState(false);
 
-  const chartData =
-    scoreHistory?.length > 0
-      ? [{ turn: 0, score: 10 }, ...scoreHistory]
-      : [{ turn: 0, score: 10 }];
+  const callSeries =
+    calls?.length > 0
+      ? calls
+      : [
+          {
+            call_id: "call-1",
+            call_number: 1,
+            caller_label: "Call 1",
+            score_history: scoreHistory || [],
+          },
+        ];
 
-  const peakRisk = chartData.reduce(
-    (max, pt) => (pt.score > max ? pt.score : max),
-    riskScore
+  const maxTurn = Math.max(
+    1,
+    ...callSeries.flatMap((c) => (c.score_history || []).map((pt) => pt.turn))
   );
+
+  const chartData = [];
+  for (let t = 0; t <= maxTurn; t += 1) {
+    const row = { turn: t };
+    callSeries.forEach((c, idx) => {
+      const key = `call_${c.call_number || idx + 1}`;
+      if (t === 0) {
+        row[key] = 10;
+      } else {
+        const hit = (c.score_history || []).find((pt) => pt.turn === t);
+        if (hit !== undefined) {
+          row[key] = hit.score;
+        }
+      }
+    });
+    chartData.push(row);
+  }
+
+  const peakRisk = Math.max(
+    riskScore,
+    ...(scoreHistory || []).map((pt) => pt.score)
+  );
+
+  const displayedIocs = showAllCalls
+    ? allCallsIocs || extractedIocs
+    : extractedIocs;
+  const displayedLedger = showAllCalls
+    ? allCallsLedger || evidenceLedger
+    : evidenceLedger;
 
   const handleCopyIoc = (ioc) => {
     navigator.clipboard?.writeText(ioc);
@@ -74,171 +86,152 @@ export default function ForensicsPane({
   };
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Quiet Rail Header */}
-      <div className="px-4 py-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+    <Cell brackets markerCorner="bottom-right" className="flex flex-col h-full">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-[#BDBDBD] bg-[#F7F7F7] flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-medium text-zinc-100">
-            Forensics &amp; Intel
-          </h2>
-          <p className="text-[11px] text-zinc-500">Peak {peakRisk} / 100</p>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 bg-[#111111] inline-block" />
+            <h2 className="font-mono-label text-[13px] font-bold text-[#111111]">
+              FORENSICS
+            </h2>
+          </div>
+          <p className="font-mono text-[12px] text-[#5E5E5E]">
+            PEAK {peakRisk} / 100
+          </p>
         </div>
 
         <button
           type="button"
-          onClick={onDownloadReport}
+          onClick={onOpenReportModal}
           disabled={!hasMessages || isExporting}
-          title="Download Markdown Incident Report"
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 border border-zinc-800 transition-colors cursor-pointer"
+          className="bp-btn-primary bp-btn-clip inline-flex items-center gap-1.5 font-mono-label text-[11px] font-bold px-3 py-1.5 cursor-pointer disabled:opacity-40"
         >
-          <FileDown className="w-3.5 h-3.5" />
-          <span>{isExporting ? "Exporting..." : "Report"}</span>
+          <FileText className="w-3.5 h-3.5" />
+          <span>{isExporting ? "LOADING..." : "VIEW INCIDENT REPORT"}</span>
         </button>
       </div>
 
-      {/* Scrollable Forensics Rail */}
-      <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/70">
-        {/* Hero Glass Card: Live Threat Index (Only Glass Surface in App) */}
-        <div className="p-4">
-          <div className="bg-zinc-900/70 backdrop-blur-md border border-zinc-700/70 rounded-xl p-3.5 space-y-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                Threat Index
-              </span>
-              <span className="text-[11px] font-mono text-zinc-500">
-                0–29 Safe · 30+ Nudge · 60+ High
-              </span>
-            </div>
+      {/* Scrollable Forensics Body */}
+      <div className="flex-1 overflow-y-auto divide-y divide-[#BDBDBD]">
+        {/* Risk Gauge + Multi-Call Sparkline */}
+        <div className="p-4 bg-[#F7F7F7] space-y-3">
+          <SectionLabel meta={`${riskScore} / 100`}>Risk Trajectory</SectionLabel>
 
-            <div className="flex items-baseline gap-1.5">
-              <span
-                className={`text-3xl font-semibold font-mono tracking-tight ${theme.text}`}
+          <RiskGauge score={riskScore} defenseTier={defenseTier} />
+
+          <div className="h-28 w-full pt-1 border border-[#BDBDBD] bg-white p-1.5">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={chartData}
+                margin={{ top: 6, right: 6, left: -26, bottom: 0 }}
               >
-                {riskScore}
-              </span>
-              <span className="text-[13px] text-zinc-500 font-mono">/ 100</span>
-            </div>
-
-            <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-              <div
-                className={`h-full ${theme.bar} transition-all duration-300`}
-                style={{ width: `${Math.min(100, Math.max(4, riskScore))}%` }}
-              />
-            </div>
-
-            <div className="h-28 w-full pt-1">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={chartData}
-                  margin={{ top: 6, right: 6, left: -26, bottom: 0 }}
-                >
-                  <defs>
-                    <linearGradient id="riskFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop
-                        offset="5%"
-                        stopColor={theme.fill}
-                        stopOpacity={0.28}
-                      />
-                      <stop
-                        offset="95%"
-                        stopColor={theme.fill}
-                        stopOpacity={0.0}
-                      />
-                    </linearGradient>
-                  </defs>
-                  <XAxis
-                    dataKey="turn"
-                    tickFormatter={(v) => `T${v}`}
-                    stroke="#71717a"
-                    fontSize={10}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    domain={[0, 100]}
-                    ticks={[0, 30, 60, 100]}
-                    stroke="#71717a"
-                    fontSize={10}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#18181b",
-                      borderColor: "#27272a",
-                      borderRadius: "0.5rem",
-                      fontSize: "11px",
-                      color: "#f4f4f5",
-                    }}
-                    labelFormatter={(v) => `Turn ${v}`}
-                    formatter={(val) => [`${val} / 100`, "Risk Score"]}
-                  />
-                  <ReferenceLine
-                    y={30}
-                    stroke="#f59e0b"
-                    strokeDasharray="3 3"
-                    strokeOpacity={0.35}
-                  />
-                  <ReferenceLine
-                    y={60}
-                    stroke="#ef4444"
-                    strokeDasharray="3 3"
-                    strokeOpacity={0.45}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="score"
-                    stroke={theme.stroke}
-                    strokeWidth={2}
-                    fill="url(#riskFill)"
-                    isAnimationActive={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+                <XAxis
+                  dataKey="turn"
+                  tickFormatter={(v) => `T${v}`}
+                  stroke="#5E5E5E"
+                  fontSize={10}
+                  tickLine={false}
+                  axisLine={{ stroke: "#BDBDBD" }}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  ticks={[0, 30, 60, 100]}
+                  stroke="#5E5E5E"
+                  fontSize={10}
+                  tickLine={false}
+                  axisLine={{ stroke: "#BDBDBD" }}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#111111",
+                    borderColor: "#111111",
+                    borderRadius: "0px",
+                    fontSize: "12px",
+                    color: "#FFFFFF",
+                    fontFamily: "JetBrains Mono, monospace",
+                  }}
+                  labelFormatter={(v) => `Turn ${v}`}
+                />
+                <ReferenceLine
+                  y={30}
+                  stroke="#D97706"
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.6}
+                />
+                <ReferenceLine
+                  y={60}
+                  stroke="#DC2626"
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.6}
+                />
+                {callSeries.map((c, idx) => {
+                  const key = `call_${c.call_number || idx + 1}`;
+                  return (
+                    <Line
+                      key={c.call_id}
+                      type="linear"
+                      dataKey={key}
+                      name={`Call ${c.call_number || idx + 1} (${c.caller_label})`}
+                      stroke={CALL_LINE_COLORS[idx % CALL_LINE_COLORS.length]}
+                      strokeWidth={2}
+                      dot={{ r: 3, shape: "square" }}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  );
+                })}
+              </LineChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Olostep Web Forensics (Flat List Section) */}
+        {/* Simulated Threat Intel */}
         <div className="p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              Olostep Web Forensics
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono-label text-[12px] font-bold text-[#111111]">
+              Simulated Threat Intel
             </span>
-            <span className="text-[11px] text-zinc-500">
-              {webIntel?.length || 0} checks
-            </span>
+            {liveIntel ? (
+              <span className="font-mono text-[11px] font-bold px-2 py-0.5 bg-[#D97706]/15 border border-[#D97706] text-[#111111]">
+                LIVE (opt-in)
+              </span>
+            ) : (
+              <span className="font-mono text-[11px] font-semibold px-2 py-0.5 bg-[#F7F7F7] border border-[#111111] text-[#111111]">
+                Sandboxed - no external calls
+              </span>
+            )}
           </div>
 
           {webIntel?.length > 0 ? (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {webIntel.map((item, idx) => (
                 <div
                   key={idx}
-                  className="space-y-1.5 border-l-2 border-red-500/50 pl-3"
+                  className="p-2.5 bg-[#F7F7F7] border border-[#BDBDBD] border-l-4 border-l-[#DC2626] space-y-1"
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-medium text-zinc-300">
-                      {item.provider || "Olostep API"}
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                    <span className="font-bold text-[#111111]">
+                      {item.provider || "Simulated Threat Intel"}
                     </span>
-                    <span className="font-mono text-red-400">
+                    <span className="font-bold text-[#DC2626]">
                       {item.verdict || item.entity || "VERIFIED"}
                     </span>
                   </div>
 
                   {item.url && (
-                    <p className="text-[11px] font-mono text-cyan-400 truncate">
+                    <p className="font-mono text-[12px] text-[#111111] underline truncate">
                       {item.url}
                     </p>
                   )}
 
-                  <p className="text-[13px] text-zinc-300 leading-snug">
+                  <p className="text-[13px] text-[#111111] leading-snug">
                     {item.summary}
                   </p>
 
                   {item.flags?.length > 0 && (
-                    <p className="text-[11px] text-zinc-500">
-                      Flags: {item.flags.join(" · ")}
+                    <p className="font-mono text-[11px] text-[#5E5E5E]">
+                      Flags: {item.flags.join(", ")}
                     </p>
                   )}
 
@@ -250,7 +243,7 @@ export default function ForensicsPane({
                           href={src}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 truncate"
+                          className="flex items-center gap-1 font-mono text-[11px] text-[#111111] hover:text-[#FF6B1A] truncate"
                         >
                           <ExternalLink className="w-3 h-3 shrink-0" />
                           <span className="truncate">{src}</span>
@@ -262,83 +255,104 @@ export default function ForensicsPane({
               ))}
             </div>
           ) : (
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
-              Idle — triggers automatically when a caller shares a URL or claims
-              to represent a courier or bank.
+            <p className="font-mono text-[12px] text-[#5E5E5E]">
+              Idle — triggers when a caller shares a URL or claims a fictional brand.
             </p>
           )}
         </div>
 
-        {/* Extracted IOCs (Flat List Section) */}
-        <div className="p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              Extracted IOCs
+        {/* All Calls Toggle */}
+        {calls?.length > 1 && (
+          <div className="px-4 py-2.5 flex items-center justify-between bg-[#F7F7F7]">
+            <span className="font-mono-label text-[11px] text-[#5E5E5E]">
+              FORENSICS SCOPE
             </span>
-            <span className="text-[11px] text-zinc-500">
-              {extractedIocs?.length || 0} logged
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllCalls((v) => !v)}
+              className={`px-2.5 py-0.5 border font-mono-label text-[11px] font-bold cursor-pointer ${
+                showAllCalls
+                  ? "bg-[#111111] border-[#111111] text-white"
+                  : "bg-white border-[#111111] text-[#111111]"
+              }`}
+            >
+              {showAllCalls ? "All calls" : "Selected call"}
+            </button>
           </div>
+        )}
 
-          {extractedIocs?.length > 0 ? (
+        {/* Extracted IOCs */}
+        <div className="p-4 space-y-2.5">
+          <SectionLabel meta={`${displayedIocs?.length || 0} logged`}>
+            Extracted IOCs
+          </SectionLabel>
+
+          {displayedIocs?.length > 0 ? (
             <div className="space-y-1.5">
-              {extractedIocs.map((ioc, idx) => (
+              {displayedIocs.map((ioc, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => handleCopyIoc(ioc)}
                   title="Click to copy IOC"
-                  className="w-full flex items-center justify-between gap-2 text-left text-[11px] font-mono px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-red-300 transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 text-left font-mono text-[12px] px-2.5 py-1.5 bg-[#F7F7F7] hover:bg-white border border-[#111111] text-[#111111] transition-colors cursor-pointer"
                 >
                   <span className="truncate">{ioc}</span>
                   {copiedIoc === ioc ? (
-                    <Check className="w-3 h-3 text-cyan-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
                   ) : (
-                    <Copy className="w-3 h-3 text-zinc-500 shrink-0" />
+                    <Copy className="w-3.5 h-3.5 text-[#5E5E5E] shrink-0" />
                   )}
                 </button>
               ))}
             </div>
           ) : (
-            <p className="text-[11px] text-zinc-500">
+            <p className="font-mono text-[12px] text-[#5E5E5E]">
               No malicious URLs, UPI handles, or scam cues captured yet.
             </p>
           )}
         </div>
 
-        {/* Evidence Ledger Timeline (Flat List Section) */}
+        {/* Evidence Ledger Timeline */}
         <div className="p-4 space-y-2.5">
-          <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            Evidence Ledger
-          </span>
+          <SectionLabel>Evidence Ledger</SectionLabel>
 
-          {evidenceLedger?.length > 0 ? (
+          {displayedLedger?.length > 0 ? (
             <div className="space-y-3">
-              {[...evidenceLedger].reverse().map((entry, idx) => {
+              {[...displayedLedger].reverse().map((entry, idx) => {
                 const delta = Number(entry.delta || 0);
-                const deltaColor =
+                const bulletColor =
                   delta > 0
-                    ? "text-red-400"
+                    ? "bg-[#DC2626]"
                     : delta < 0
-                    ? "text-cyan-400"
-                    : "text-zinc-500";
+                    ? "bg-[#16A34A]"
+                    : "bg-[#5E5E5E]";
+                const badgeStyle =
+                  delta > 0
+                    ? "bg-[#DC2626]/15 text-[#DC2626] border-[#DC2626]"
+                    : delta < 0
+                    ? "bg-[#16A34A]/15 text-[#16A34A] border-[#16A34A]"
+                    : "bg-[#F7F7F7] text-[#5E5E5E] border-[#BDBDBD]";
 
                 return (
                   <div
                     key={idx}
-                    className="space-y-1 pb-3 border-b border-zinc-800/60 last:border-b-0 last:pb-0"
+                    className="space-y-1 pb-3 border-b border-[#BDBDBD] last:border-b-0 last:pb-0"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                      <span className="text-zinc-500">Turn {entry.turn}</span>
-                      <span className={`font-semibold ${deltaColor}`}>
+                    <div className="flex items-center justify-between gap-2 font-mono text-[12px]">
+                      <span className="inline-flex items-center gap-1.5 text-[#5E5E5E]">
+                        <span className={`w-2 h-2 ${bulletColor} inline-block`} />
+                        TURN {entry.turn}
+                      </span>
+                      <span className={`px-1.5 py-0.5 border font-bold text-[11px] ${badgeStyle}`}>
                         {delta > 0 ? `+${delta}` : delta}
                       </span>
                     </div>
-                    <p className="text-[13px] text-zinc-200 leading-snug">
+                    <p className="text-[14px] font-semibold text-[#111111] leading-snug">
                       {entry.signal}
                     </p>
                     {entry.quote && (
-                      <p className="text-[11px] text-zinc-500 leading-snug truncate">
+                      <p className="text-[12px] italic text-[#5E5E5E] leading-snug truncate">
                         &ldquo;{entry.quote}&rdquo;
                       </p>
                     )}
@@ -347,13 +361,12 @@ export default function ForensicsPane({
               })}
             </div>
           ) : (
-            <p className="text-[11px] text-zinc-500">
-              Turn-by-turn reasoning and risk deltas will appear here as the
-              call progresses.
+            <p className="font-mono text-[12px] text-[#5E5E5E]">
+              Turn-by-turn reasoning and risk deltas will appear here.
             </p>
           )}
         </div>
       </div>
-    </div>
+    </Cell>
   );
 }

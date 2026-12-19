@@ -1,20 +1,46 @@
-"""Live web forensics powered by Olostep (URL sandboxing + web policy verification)."""
+"""Simulated (and opt-in live Olostep) threat intelligence for Chakravyuh AI."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import httpx
 from dotenv import load_dotenv
+
+try:
+    from backend.mock_data import FICTIONAL_BRANDS
+except ImportError:
+    from mock_data import FICTIONAL_BRANDS
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 OLOSTEP_SCRAPE_URL = "https://api.olostep.com/v1/scrapes"
 OLOSTEP_ANSWERS_URL = "https://api.olostep.com/v1/answers"
+
+OFFICIAL_ALLOWLIST_DOMAINS = {
+    "swiftdrop.com",
+    "www.swiftdrop.com",
+}
+
+LOOKALIKE_KEYWORDS = (
+    "verify",
+    "kyc",
+    "parcel",
+    "refund",
+    "track",
+    "otp",
+    "upi",
+    "pay",
+    "login",
+)
+
+UNUSUAL_TLDS = {".in", ".xyz", ".top", ".live", ".online", ".site", ".link", ".cc"}
 
 PHISHING_KEYWORDS = (
     "otp",
@@ -27,7 +53,22 @@ PHISHING_KEYWORDS = (
     "bank",
     "pay now",
     "redelivery fee",
+    "anydesk",
+    "teamviewer",
+    "quicksupport",
+    "apk",
+    "pan card",
+    "aadhaar",
+    "account blocked",
 )
+
+
+def is_simulation_mode() -> bool:
+    return os.getenv("SIMULATION_MODE", "true").strip().lower() == "true"
+
+
+def is_olostep_live() -> bool:
+    return os.getenv("OLOSTEP_LIVE", "false").strip().lower() == "true"
 
 
 def _get_olostep_key() -> str:
@@ -41,21 +82,79 @@ def _normalize_url(raw_url: str) -> str:
     return cleaned
 
 
-def sandbox_inspect_url(raw_url: str) -> Dict[str, Any]:
-    """Remotely inspect a caller-provided URL via Olostep /v1/scrapes without user exposure."""
-    url = _normalize_url(raw_url)
-    api_key = _get_olostep_key()
+def _is_private_or_local_host(url: str) -> bool:
+    """Block SSRF against loopback, private LAN, or cloud metadata hosts."""
+    try:
+        host = (urlparse(url).hostname or "").strip().lower()
+        if not host or host in {"localhost", "0.0.0.0"} or host.endswith(".local"):
+            return True
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+    except ValueError:
+        return False
 
-    if not api_key or api_key == "your_olostep_key_here":
+
+def _simulated_inspect_url(raw_url: str, url: str) -> Dict[str, Any]:
+    host = (urlparse(url).hostname or raw_url).strip().lower()
+    if host in OFFICIAL_ALLOWLIST_DOMAINS:
         return {
-            "provider": "Olostep Scrape API",
-            "mode": "local_heuristic",
+            "provider": "Simulated Threat Intel",
+            "mode": "simulated",
+            "url": url,
+            "verdict": "OFFICIAL_ALLOWLISTED",
+            "risk_boost": 0,
+            "summary": f"{host} matches the official fictional SwiftDrop domain.",
+            "flags": [],
+        }
+
+    flags: List[str] = []
+    if any(kw in host for kw in LOOKALIKE_KEYWORDS):
+        flags.append("Lookalike phishing keyword in domain")
+    if any(host.endswith(tld) for tld in UNUSUAL_TLDS):
+        flags.append("Unusual or lookalike TLD outside official domain")
+
+    if flags:
+        return {
+            "provider": "Simulated Threat Intel",
+            "mode": "simulated",
             "url": url,
             "verdict": "SUSPICIOUS_LOOKALIKE",
-            "risk_boost": 10,
-            "summary": "Off-app verification domain detected. Add OLOSTEP_API_KEY in backend/.env to run live remote sandboxing.",
-            "flags": ["Unverified third-party domain"],
+            "risk_boost": 15,
+            "summary": f"Simulated sandbox flagged {host} as a lookalike/off-app domain ({'; '.join(flags)}).",
+            "flags": flags,
         }
+
+    return {
+        "provider": "Simulated Threat Intel",
+        "mode": "simulated",
+        "url": url,
+        "verdict": "EXTERNAL_UNVERIFIED",
+        "risk_boost": 8,
+        "summary": f"Simulated sandbox marked {host} as an unverified external domain.",
+        "flags": ["Off-app external domain"],
+    }
+
+
+def sandbox_inspect_url(raw_url: str) -> Dict[str, Any]:
+    """Inspect a caller-provided URL using local simulation by default, or opt-in live Olostep."""
+    url = _normalize_url(raw_url)
+    if _is_private_or_local_host(url):
+        return {
+            "provider": "Simulated Threat Intel",
+            "mode": "blocked_ssrf",
+            "url": url,
+            "verdict": "BLOCKED_INTERNAL_HOST",
+            "risk_boost": 15,
+            "summary": "Blocked inspection of private/loopback host for SSRF safety.",
+            "flags": ["Private/local host rejected"],
+        }
+
+    if not is_olostep_live():
+        return _simulated_inspect_url(raw_url, url)
+
+    api_key = _get_olostep_key()
+    if not api_key or api_key == "your_olostep_key_here":
+        return _simulated_inspect_url(raw_url, url)
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -70,7 +169,6 @@ def sandbox_inspect_url(raw_url: str) -> Dict[str, Any]:
         with httpx.Client(timeout=12.0) as client:
             resp = client.post(OLOSTEP_SCRAPE_URL, json=payload, headers=headers)
 
-        # Olostep returns 400 on DNS failure and 502 on TLS/SSL errors—strong phishing indicators
         if resp.status_code == 400:
             return {
                 "provider": "Olostep Scrape API",
@@ -125,44 +223,37 @@ def sandbox_inspect_url(raw_url: str) -> Dict[str, Any]:
         }
 
     except Exception:
-        return {
-            "provider": "Olostep Scrape API",
-            "mode": "fallback",
-            "url": url,
-            "verdict": "UNREACHABLE_DOMAIN",
-            "risk_boost": 10,
-            "summary": f"Olostep sandbox timed out or failed to reach {raw_url}; domain could not be verified.",
-            "flags": ["Unreachable / unverified link"],
-        }
+        return _simulated_inspect_url(raw_url, url)
 
 
 def verify_live_scam_policy(claim_text: str) -> Optional[Dict[str, Any]]:
-    """Query Olostep /v1/answers for live, source-cited verification of real-world courier/bank scams."""
-    api_key = _get_olostep_key()
-    if not api_key or api_key == "your_olostep_key_here":
+    """Verify claimed brand policy against fictional local registry (or opt-in Olostep)."""
+    low = claim_text.lower()
+    matched_key = next((key for key in FICTIONAL_BRANDS if key in low), None)
+    if not matched_key:
         return None
 
-    low = claim_text.lower()
-    # Only spend credits when a real-world Indian courier, bank, or regulator is named
-    known_entities = [
-        "india post",
-        "bluedart",
-        "blue dart",
-        "delhivery",
-        "fedex",
-        "dtdc",
-        "amazon",
-        "flipkart",
-        "sbi",
-        "hdfc",
-        "icici",
-        "rbi",
-        "trai",
-        "cyber crime",
-    ]
-    matched = next((e for e in known_entities if e in low), None)
-    if not matched:
-        return None
+    brand = FICTIONAL_BRANDS[matched_key]
+    if not is_olostep_live():
+        return {
+            "provider": "Simulated Threat Intel",
+            "mode": "simulated",
+            "entity": brand["brand_name"],
+            "verdict": "POLICY_VERIFIED_SCAM_PATTERN",
+            "summary": brand["official_policy_summary"],
+            "sources": [],
+        }
+
+    api_key = _get_olostep_key()
+    if not api_key or api_key == "your_olostep_key_here":
+        return {
+            "provider": "Simulated Threat Intel",
+            "mode": "simulated",
+            "entity": brand["brand_name"],
+            "verdict": "POLICY_VERIFIED_SCAM_PATTERN",
+            "summary": brand["official_policy_summary"],
+            "sources": [],
+        }
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -170,9 +261,8 @@ def verify_live_scam_policy(claim_text: str) -> Optional[Dict[str, Any]]:
     }
     payload = {
         "task": (
-            f"Does {matched.title()} in India ever ask customers for a small ₹5/₹10 UPI verification fee "
-            f"or SMS OTP over a phone call to avoid parcel return or account blocking? "
-            f"Summarize the official fraud advisory concisely."
+            f"Does {brand['brand_name']} ever ask customers for a small ₹5/₹10 UPI verification fee "
+            f"or SMS OTP over a phone call? Summarize the official policy concisely."
         ),
         "json_format": {
             "is_known_scam_pattern": "",
@@ -198,16 +288,24 @@ def verify_live_scam_policy(claim_text: str) -> Optional[Dict[str, Any]]:
         elif isinstance(raw_json, dict):
             parsed = raw_json
 
+        summary = str(
+            parsed.get("official_policy_summary") or brand["official_policy_summary"]
+        )[:320]
+
         return {
             "provider": "Olostep Answers API",
             "mode": "live",
-            "entity": matched.title(),
-            "is_known_scam_pattern": parsed.get("is_known_scam_pattern", "Yes"),
-            "summary": parsed.get(
-                "official_policy_summary",
-                f"Live web check flagged impersonation advisories for {matched.title()}.",
-            ),
+            "entity": brand["brand_name"],
+            "verdict": "POLICY_VERIFIED_SCAM_PATTERN",
+            "summary": summary,
             "sources": sources[:3],
         }
     except Exception:
-        return None
+        return {
+            "provider": "Simulated Threat Intel",
+            "mode": "simulated",
+            "entity": brand["brand_name"],
+            "verdict": "POLICY_VERIFIED_SCAM_PATTERN",
+            "summary": brand["official_policy_summary"],
+            "sources": [],
+        }

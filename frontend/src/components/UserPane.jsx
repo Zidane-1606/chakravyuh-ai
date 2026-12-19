@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { Send, Lock } from "lucide-react";
+import Cell from "./Cell";
+import CornerBrackets from "./CornerBrackets";
+import ConsentCard from "./ConsentCard";
 
 const REDACTION_SPLIT_RE = /([<[]REDACTED_[A-Z0-9_]+[>\]])/g;
 
@@ -12,9 +15,9 @@ function renderWithRedactionPills(text) {
       return (
         <span
           key={idx}
-          className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 font-mono text-[11px] font-medium align-middle"
+          className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 bg-[#FF6B1A]/15 border border-[#FF6B1A] text-[#111111] font-mono text-[12px] font-semibold align-middle"
         >
-          <Lock className="w-2.5 h-2.5 shrink-0" />
+          <Lock className="w-3 h-3 shrink-0 text-[#FF6B1A]" />
           {part.slice(1, -1)}
         </span>
       );
@@ -23,18 +26,11 @@ function renderWithRedactionPills(text) {
   });
 }
 
-const TIER_PILL = {
-  OBSERVE: "bg-zinc-800/80 text-zinc-300 border-zinc-700",
-  NUDGE: "bg-amber-500/15 text-amber-300 border-amber-500/40",
-  INTERVENE: "bg-red-500/15 text-red-300 border-red-500/40",
-  BAIT: "bg-cyan-500/15 text-cyan-300 border-cyan-500/40",
-};
-
-const TIER_LABEL = {
-  OBSERVE: "Observe",
-  NUDGE: "Nudge · Caution",
-  INTERVENE: "Intervene · High Risk",
-  BAIT: "Bait Active",
+const TIER_BADGE = {
+  OBSERVE: { bg: "bg-[#16A34A]/15", border: "border-[#16A34A]", text: "text-[#16A34A]", dot: "bg-[#16A34A]", label: "OBSERVE" },
+  NUDGE: { bg: "bg-[#D97706]/15", border: "border-[#D97706]", text: "text-[#D97706]", dot: "bg-[#D97706]", label: "NUDGE" },
+  INTERVENE: { bg: "bg-[#DC2626]/15", border: "border-[#DC2626]", text: "text-[#DC2626]", dot: "bg-[#DC2626]", label: "INTERVENE" },
+  BAIT: { bg: "bg-[#7C3AED]/15", border: "border-[#7C3AED]", text: "text-[#7C3AED]", dot: "bg-[#7C3AED]", label: "BAIT" },
 };
 
 export default function UserPane({
@@ -45,6 +41,13 @@ export default function UserPane({
   safeReplyChips,
   requireBaitConsent,
   baitModeActive,
+  baitAutoDisengaged,
+  baitTurns,
+  decoyPersona,
+  riskScore,
+  calls,
+  activeCallId,
+  onSelectCall,
   onSendUserMessage,
   onBaitConsent,
   isSending,
@@ -55,110 +58,183 @@ export default function UserPane({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, nudgeMessage, requireBaitConsent]);
+  }, [messages, nudgeMessage, requireBaitConsent, isSending]);
 
   const order = orderContext?.order;
-  const pillStyle = TIER_PILL[defenseTier] || TIER_PILL.OBSERVE;
-  const pillLabel = TIER_LABEL[defenseTier] || TIER_LABEL.OBSERVE;
+  const badge = TIER_BADGE[defenseTier] || TIER_BADGE.OBSERVE;
+  const showConsentGate = requireBaitConsent && !baitModeActive && riskScore >= 60;
 
   const handleSubmit = (e) => {
     e.preventDefault();
     const trimmed = replyText.trim();
-    if (!trimmed || isSending) return;
+    if (!trimmed || isSending || showConsentGate) return;
     onSendUserMessage(trimmed);
     setReplyText("");
   };
 
   const handleTestPii = () => {
-    if (isSending) return;
+    if (isSending || showConsentGate) return;
     onSendUserMessage(
       "Wait, my OTP is 482910 and my phone number is 9876543210 — is that what you need?"
     );
   };
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Center Hero Header (Single Defense Status Pill Lives Here) */}
-      <div className="px-5 py-3 border-b border-zinc-800/80 flex items-center justify-between gap-3">
+    <Cell brackets className="flex flex-col h-full">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-[#BDBDBD] bg-[#F7F7F7] flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-medium text-zinc-100 truncate">
-            {orderContext?.user_name || "Aarav Sharma"}&apos;s Call Shield
-          </h2>
-          <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
-            {order ? (
-              <>
-                <span className="font-mono text-zinc-400">
-                  {order.order_id}
-                </span>
-                {" · "}
-                {order.item}
-                {" · "}
-                {order.payment_status}
-              </>
-            ) : (
-              "Zero-leak PII scrubber active"
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 bg-[#FF6B1A] inline-block" />
+            <h2 className="font-mono-label text-[13px] font-bold text-[#111111] truncate">
+              AARAV&apos;S CALL SHIELD
+            </h2>
+          </div>
+          <p className="font-mono text-[12px] text-[#5E5E5E] mt-0.5 truncate">
+            {order
+              ? `${order.item} (${order.order_id})`
+              : "Zero-leak PII scrubber active"}
+            {piiProtectedTotal > 0 && (
+              <span className="text-[#111111] font-semibold">
+                {" "}
+                · {piiProtectedTotal} PII MASKED
+              </span>
             )}
-            {" · "}
-            {piiProtectedTotal || 0} PII masked
           </p>
         </div>
 
         <span
-          className={`text-[11px] font-medium px-2.5 py-1 rounded-full border shrink-0 ${pillStyle}`}
+          className={`inline-flex items-center gap-1.5 font-mono-label text-[12px] font-bold px-2.5 py-1 border shrink-0 ${badge.bg} ${badge.border} ${badge.text}`}
         >
-          {pillLabel}
+          <span className={`w-2 h-2 ${badge.dot} inline-block`} />
+          {badge.label}
         </span>
       </div>
 
+      {/* Multi-Call Thread Tab Strip */}
+      {calls?.length > 0 && (
+        <div className="px-4 py-2 border-b border-[#BDBDBD] bg-[#EDEDED] flex items-center gap-2 overflow-x-auto shrink-0">
+          {calls.map((c) => {
+            const isSel = c.call_id === activeCallId;
+            const roleTag =
+              c.caller_label === "Caller 1"
+                ? "Scammer"
+                : c.caller_label === "Caller 2"
+                ? "Genuine"
+                : c.caller_label;
+            return (
+              <button
+                key={c.call_id}
+                type="button"
+                onClick={() => onSelectCall?.(c.call_id)}
+                className={`px-2.5 py-1 border font-mono-label text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  isSel
+                    ? "bg-[#111111] border-[#111111] text-white"
+                    : "bg-[#F7F7F7] border-[#BDBDBD] text-[#111111] hover:border-[#FF6B1A]"
+                }`}
+              >
+                {`Call ${c.call_number} - ${roleTag} - ${c.defense_tier}`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Bait Active Banner (Top of Chat) */}
+      {baitModeActive && (
+        <div className="mx-4 mt-3 px-3.5 py-2.5 bg-[#7C3AED]/10 border-2 border-[#7C3AED] flex flex-wrap items-center justify-between gap-2 shrink-0 animate-slide-in">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 bg-[#7C3AED] inline-block" />
+            <span className="font-mono text-[12px] font-bold text-[#111111]">
+              Bait persona: {decoyPersona || "Ramesh, Pune"} · Turn {baitTurns || 0}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onBaitConsent(false)}
+            disabled={isSending}
+            className="px-2.5 py-1 bg-[#F7F7F7] hover:bg-white border border-[#111111] font-mono-label text-[11px] font-bold text-[#111111] cursor-pointer"
+          >
+            DISENGAGE
+          </button>
+        </div>
+      )}
+
+      {/* Auto-Disengaged Banner */}
+      {!baitModeActive && baitAutoDisengaged && (
+        <div className="mx-4 mt-3 px-3.5 py-2 bg-[#F7F7F7] border border-dashed border-[#5E5E5E] text-center shrink-0 animate-slide-in">
+          <span className="font-mono text-[12px] font-semibold text-[#5E5E5E]">
+            Bait ended - caller went benign
+          </span>
+        </div>
+      )}
+
       {/* Live Conversation Transcript */}
-      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5 bg-[#E4E4E4]/50">
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-6">
-            <p className="text-sm font-medium text-zinc-200">
-              Standing by for incoming call
-            </p>
-            <p className="text-[13px] text-zinc-500 mt-1.5 max-w-md leading-relaxed">
-              Click <span className="text-zinc-200">Send Turn 1</span> in the
-              left panel to simulate the call. Every turn is checked against
-              policy and scrubbed for confidential PII.
-            </p>
+            <div className="p-5 bg-[#F7F7F7] border border-[#BDBDBD] max-w-md space-y-2">
+              <p className="font-mono-label text-[12px] font-bold text-[#111111]">
+                STANDING BY FOR INCOMING CALL
+              </p>
+              <p className="text-[14px] text-[#5E5E5E] leading-relaxed">
+                Click <span className="font-mono font-bold text-[#111111]">SEND TURN 1</span> in
+                the left cell to simulate the call. Every turn is analyzed and
+                scrubbed for confidential PII.
+              </p>
+            </div>
           </div>
         ) : (
           messages.map((msg) => {
             const isCaller = msg.sender === "caller";
             const isBait = msg.sender === "bait_agent";
+            const isSystem = msg.sender === "system";
+
+            if (isSystem) {
+              return (
+                <div
+                  key={msg.id}
+                  className="py-1.5 border-y border-dashed border-[#BDBDBD] text-center font-mono text-[12px] text-[#5E5E5E] animate-slide-in"
+                >
+                  {msg.text}
+                </div>
+              );
+            }
 
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col ${
+                className={`flex flex-col animate-slide-in ${
                   isCaller ? "items-start" : "items-end"
                 }`}
               >
-                <div className="flex items-center gap-1.5 mb-1 px-0.5 text-[11px] text-zinc-500">
+                <div className="flex items-center gap-2 mb-1 font-mono text-[11px] text-[#5E5E5E]">
                   {isCaller ? (
-                    <span>Incoming Caller · Turn {msg.turn}</span>
+                    <span>CALLER · T{msg.turn}</span>
                   ) : isBait ? (
-                    <span className="text-cyan-400">
-                      Chakravyuh Bait AI · Stalling
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#7C3AED]">
+                      <span className="px-1.5 py-0.5 bg-[#7C3AED] text-white text-[10px]">
+                        DECOY
+                      </span>
+                      RAMESH (STALLING)
                     </span>
                   ) : (
                     <span>
-                      Aarav (Protected)
+                      AARAV (PROTECTED)
                       {msg.piiRedactedCount > 0
-                        ? ` · ${msg.piiRedactedCount} PII masked`
+                        ? ` · ${msg.piiRedactedCount} PII MASKED`
                         : ""}
                     </span>
                   )}
                 </div>
 
                 <div
-                  className={`max-w-[82%] rounded-xl px-4 py-2.5 text-[13px] leading-relaxed border ${
+                  className={`max-w-[84%] px-4 py-2.5 text-[15px] leading-relaxed ${
                     isCaller
-                      ? "bg-[#141417] border-zinc-800 text-zinc-100 rounded-tl-xs"
+                      ? "bg-white border border-[#111111] text-[#111111]"
                       : isBait
-                      ? "bg-cyan-500/10 border-cyan-500/35 text-zinc-100 rounded-tr-xs"
-                      : "bg-zinc-900 border-zinc-700/80 text-zinc-100 rounded-tr-xs"
+                      ? "bg-[#F7F7F7] border-2 border-[#7C3AED] text-[#111111]"
+                      : "bg-[#111111] border border-[#111111] text-white"
                   }`}
                 >
                   {renderWithRedactionPills(msg.text)}
@@ -168,96 +244,53 @@ export default function UserPane({
           })
         )}
 
+        {/* Skeleton Typing Dots while Processing */}
         {isSending && (
-          <div className="text-[11px] text-zinc-500 px-1">
-            Evaluating turn and checking threat intelligence...
+          <div className="flex items-center gap-2 px-3 py-2 bg-[#F7F7F7] border border-[#BDBDBD] w-fit animate-slide-in">
+            <span className="font-mono-label text-[11px] text-[#5E5E5E]">
+              EVALUATING
+            </span>
+            <span className="flex gap-1">
+              <span className="w-1.5 h-1.5 bg-[#FF6B1A] animate-pulse" />
+              <span className="w-1.5 h-1.5 bg-[#FF6B1A] animate-pulse" />
+              <span className="w-1.5 h-1.5 bg-[#FF6B1A] animate-pulse" />
+            </span>
           </div>
         )}
 
         <div ref={bottomRef} />
       </div>
 
-      {/* Consent-Gated Bait Mode Takeover Prompt */}
-      {requireBaitConsent && !baitModeActive && (
-        <div className="mx-5 mb-3 p-3.5 rounded-lg bg-[#141417] border border-red-500/40 space-y-2.5">
-          <div>
-            <p className="text-[13px] font-semibold text-red-300">
-              High-risk scam detected — hand off to Bait AI?
-            </p>
-            <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
-              Chakravyuh will stall the caller using a decoy persona to extract
-              fake UPI handles and links. Zero real user data is shared.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onBaitConsent(true)}
-              disabled={isSending}
-              className="px-3.5 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold text-[13px] transition-colors cursor-pointer disabled:opacity-40"
-            >
-              Approve Bait Mode
-            </button>
-            <button
-              type="button"
-              onClick={() => onBaitConsent(false)}
-              disabled={isSending}
-              className="px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[13px] transition-colors cursor-pointer disabled:opacity-40"
-            >
-              Keep Control
-            </button>
-          </div>
-        </div>
+      {/* Consent Card (INTERVENE) */}
+      {showConsentGate && (
+        <ConsentCard
+          reason={nudgeMessage}
+          onApprove={() => onBaitConsent(true)}
+          onKeepControl={() => onBaitConsent(false)}
+          isSending={isSending}
+        />
       )}
 
-      {/* Active Bait Status Strip */}
-      {baitModeActive && (
-        <div className="mx-5 mb-3 px-3.5 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between gap-2">
-          <span className="text-[13px] text-cyan-200">
-            Bait persona active — safely stalling caller
-          </span>
-          <button
-            type="button"
-            onClick={() => onBaitConsent(false)}
-            disabled={isSending}
-            className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-medium cursor-pointer"
-          >
-            Disengage
-          </button>
-        </div>
-      )}
-
-      {/* Private Nudge + Safe Reply Chips */}
-      {nudgeMessage && !baitModeActive && (
-        <div
-          className={`mx-5 mb-3 p-3.5 rounded-lg border space-y-2.5 ${
-            defenseTier === "INTERVENE"
-              ? "bg-red-500/8 border-red-500/30"
-              : "bg-amber-500/8 border-amber-500/30"
-          }`}
-        >
-          <p className="text-[13px] text-zinc-200 leading-relaxed">
-            <span
-              className={`text-[11px] font-semibold uppercase tracking-wider mr-2 ${
-                defenseTier === "INTERVENE"
-                  ? "text-red-400"
-                  : "text-amber-400"
-              }`}
-            >
-              Shield Tip
+      {/* Private Nudge Card (NUDGE) */}
+      {nudgeMessage && !baitModeActive && !showConsentGate && (
+        <div className="relative mx-4 mb-3 p-3.5 bg-[#F7F7F7] border-2 border-[#D97706] space-y-2.5 animate-slide-in">
+          <CornerBrackets color="#D97706" size={8} />
+          <p className="text-[14px] text-[#111111] leading-snug">
+            <span className="font-mono-label text-[12px] font-bold text-[#D97706] mr-2">
+              SHIELD NUDGE:
             </span>
             {nudgeMessage}
           </p>
 
           {safeReplyChips?.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               {safeReplyChips.map((chip, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  onClick={() => !isSending && onSendUserMessage(chip)}
                   disabled={isSending}
-                  className="text-left text-[11px] px-2.5 py-1.5 rounded-md bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-cyan-500/50 text-zinc-300 transition-colors cursor-pointer disabled:opacity-40"
+                  onClick={() => onSendUserMessage(chip)}
+                  className="text-left text-[13px] px-3 py-1.5 bg-white hover:bg-[#EDEDED] border border-[#111111] text-[#111111] font-medium transition-colors cursor-pointer disabled:opacity-40"
                 >
                   &ldquo;{chip}&rdquo;
                 </button>
@@ -267,18 +300,22 @@ export default function UserPane({
         </div>
       )}
 
-      {/* Aarav's Reply Composer */}
+      {/* User Reply Bar */}
       <form
         onSubmit={handleSubmit}
-        className="px-5 py-3 border-t border-zinc-800/80 bg-[#09090b] space-y-2"
+        className="p-3 border-t border-[#BDBDBD] bg-[#F7F7F7] space-y-1.5"
       >
-        <div className="flex items-center justify-between text-[11px] text-zinc-500">
-          <span>Reply as Aarav (auto-scrubbed before leaving device)</span>
+        <div className="flex items-center justify-between font-mono-label text-[11px] text-[#5E5E5E]">
+          <span>
+            {showConsentGate
+              ? "REPLY DISABLED — APPROVE OR KEEP CONTROL ABOVE"
+              : "REPLY AS AARAV (AUTO-SCRUBBED)"}
+          </span>
           <button
             type="button"
             onClick={handleTestPii}
-            disabled={isSending}
-            className="text-cyan-400 hover:text-cyan-300 font-medium transition-colors cursor-pointer disabled:opacity-40"
+            disabled={isSending || showConsentGate}
+            className="text-[#FF6B1A] hover:underline font-bold cursor-pointer disabled:opacity-40"
           >
             Test OTP/Phone redaction
           </button>
@@ -289,19 +326,24 @@ export default function UserPane({
             type="text"
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
-            placeholder="Type Aarav's reply (try entering a fake OTP or phone number)..."
-            disabled={isSending}
-            className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-cyan-500/60 focus:outline-none rounded-lg px-3 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-600"
+            disabled={isSending || showConsentGate}
+            placeholder={
+              showConsentGate
+                ? "Consent required before replying..."
+                : "Type Aarav's reply (try entering a fake OTP or phone)..."
+            }
+            className="flex-1 min-w-0 px-3 py-2 bg-white border border-[#111111] text-[14px] text-[#111111] placeholder:text-[#5E5E5E] disabled:bg-[#E4E4E4] disabled:cursor-not-allowed"
           />
           <button
             type="submit"
-            disabled={isSending || !replyText.trim()}
-            className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-zinc-950 font-semibold transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+            disabled={!replyText.trim() || isSending || showConsentGate}
+            aria-label="Send Aarav reply"
+            className="bp-btn-primary p-2 cursor-pointer disabled:opacity-40 shrink-0"
           >
             <Send className="w-4 h-4" />
           </button>
         </div>
       </form>
-    </div>
+    </Cell>
   );
 }

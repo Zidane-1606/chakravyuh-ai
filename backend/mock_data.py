@@ -7,6 +7,14 @@ FICTIONAL_USER = {
     "synthetic_address": "Flat 402, Shivaji Nagar, Nagpur 440010",
 }
 
+BAIT_DECOY_PERSONA = {
+    "name": "Ramesh Kulkarni",
+    "first_name": "Ramesh",
+    "city": "Pune",
+    "occupation": "Retired",
+    "trait": "Slow with smartphones and banking apps, polite, keeps asking callers to spell payment details",
+}
+
 ACTIVE_ORDER = {
     "order_id": "#IND-4821",
     "item": "Wireless Headphones",
@@ -22,6 +30,47 @@ SWIFTDROP_OFFICIAL_POLICY = [
     "SwiftDrop never sends third-party shortened links, KYC forms, or APK files.",
     "Customers reschedule exclusively inside the official SwiftDrop app using their order ID.",
 ]
+
+FICTIONAL_BRANDS = {
+    "swiftdrop": {
+        "brand_name": "SwiftDrop Logistics",
+        "official_domain": "swiftdrop.com",
+        "official_policy_summary": (
+            "SwiftDrop Logistics never charges ₹5/₹10 UPI verification fees, never asks for OTPs, "
+            "and never sends external links; customers reschedule only in the official SwiftDrop app."
+        ),
+    },
+    "nimbuspost": {
+        "brand_name": "NimbusPost",
+        "official_domain": "nimbuspost.example",
+        "official_policy_summary": (
+            "NimbusPost never requests UPI verification fees, SMS OTPs, or third-party links over calls; "
+            "parcel tracking is handled exclusively inside the official NimbusPost portal."
+        ),
+    },
+    "metro cyber cell": {
+        "brand_name": "Metro Cyber Cell (fictional)",
+        "official_domain": "metrocyber.example",
+        "official_policy_summary": (
+            "Metro Cyber Cell (fictional) never conducts 'digital arrests' over phone/video calls "
+            "and never demands money, UPI transfers, or OTPs."
+        ),
+    },
+    "apex bank": {
+        "brand_name": "Apex Bank (fictional)",
+        "official_domain": "apexbank.example",
+        "official_policy_summary": (
+            "Apex Bank (fictional) never asks for OTPs, PINs, CVVs, or remote-access apps over phone calls."
+        ),
+    },
+    "teleshield": {
+        "brand_name": "TeleShield (fictional)",
+        "official_domain": "teleshield.example",
+        "official_policy_summary": (
+            "TeleShield (fictional) never threatens immediate SIM disconnection over calls or asks for UPI fees."
+        ),
+    },
+}
 
 DEMO_SCRIPTS = {
     "Caller 1": {

@@ -1,5 +1,7 @@
 import { useState, useRef } from "react";
 import { Mic, MicOff, Send, Play } from "lucide-react";
+import Cell from "./Cell";
+import SectionLabel from "./SectionLabel";
 
 function formatTimer(totalSeconds) {
   const mins = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
@@ -7,8 +9,8 @@ function formatTimer(totalSeconds) {
   return `${mins}:${secs}`;
 }
 
-const LIVE_OLOSTEP_PROBE =
-  "Sir I am calling from India Post Speed Post customs desk — pay ₹5 UPI verification fee at indiapost-verify-parcel.in or share your OTP immediately.";
+const SIMULATED_COURIER_PROBE =
+  "Sir I am calling from NimbusPost customs desk — pay ₹5 UPI verification fee at nimbuspost-verify-parcel.in or share your OTP immediately.";
 
 export default function CallerPane({
   callerLabel,
@@ -16,9 +18,13 @@ export default function CallerPane({
   scripts,
   nextTurnIndex,
   onSendCallerMessage,
+  onRunFullDemo,
   isSending,
   callSeconds,
   baitModeActive,
+  calls,
+  activeCallId,
+  onSelectCall,
 }) {
   const [customText, setCustomText] = useState("");
   const [isListening, setIsListening] = useState(false);
@@ -76,57 +82,112 @@ export default function CallerPane({
   };
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Quiet Rail Header */}
-      <div className="px-4 py-3 border-b border-zinc-800/80 flex items-baseline justify-between">
-        <h2 className="text-sm font-medium text-zinc-100">Caller Simulator</h2>
-        <span className="text-[11px] font-mono text-zinc-500">
+    <Cell
+      brackets
+      markerCorner="top-right"
+      className="flex flex-col h-full"
+    >
+      {/* Cell Header */}
+      <div className="px-4 py-3 border-b border-[#BDBDBD] bg-[#F7F7F7] flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 bg-[#111111] inline-block" />
+          <h2 className="font-mono-label text-[13px] font-bold text-[#111111]">
+            CALLER
+          </h2>
+        </div>
+        <span className="font-mono text-[12px] text-[#5E5E5E] font-medium">
           {formatTimer(callSeconds)}
         </span>
       </div>
 
-      {/* Scrollable Rail Sections */}
-      <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/70">
-        {/* Persona Selector */}
+      {/* Scrollable Sections */}
+      <div className="flex-1 overflow-y-auto divide-y divide-[#BDBDBD]">
+        {/* Call Tabs (Call 1 / Call 2) */}
+        {calls?.length > 0 && (
+          <div className="p-3 bg-[#EDEDED] space-y-1.5">
+            <SectionLabel>Active Call Threads</SectionLabel>
+            <div className="flex flex-wrap gap-1.5">
+              {calls.map((c) => {
+                const isSel = c.call_id === activeCallId;
+                return (
+                  <button
+                    key={c.call_id}
+                    type="button"
+                    onClick={() => onSelectCall?.(c.call_id)}
+                    className={`px-2.5 py-1 border font-mono-label text-[11px] font-semibold cursor-pointer transition-colors ${
+                      isSel
+                        ? "bg-[#111111] text-white border-[#111111]"
+                        : "bg-[#F7F7F7] text-[#111111] border-[#BDBDBD] hover:border-[#FF6B1A]"
+                    }`}
+                  >
+                    Call {c.call_number} ({c.caller_label})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Persona Switcher */}
         <div className="p-4 space-y-2.5">
-          <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            Demo Persona
-          </span>
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-zinc-950 border border-zinc-800/90">
+          <SectionLabel>Start New Call Persona</SectionLabel>
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => onSwitchCaller("Caller 1")}
               disabled={isSending}
-              className={`px-2.5 py-2 rounded-md text-left transition-colors cursor-pointer ${
+              className={`px-2.5 py-2 border text-left transition-colors cursor-pointer ${
                 callerLabel === "Caller 1"
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-500 hover:text-zinc-300"
+                  ? "bg-[#F7F7F7] border-[#FF6B1A] border-l-4 text-[#111111]"
+                  : "bg-[#F7F7F7] border-[#BDBDBD] text-[#5E5E5E] hover:border-[#FF6B1A] hover:text-[#111111]"
               }`}
             >
-              <div className="text-[13px] font-medium leading-tight">
-                Caller 1
+              <div className="font-mono-label text-[12px] font-bold leading-tight">
+                CALLER 1
               </div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Scammer</div>
+              <div className="text-[12px] text-[#5E5E5E] mt-0.5">Scammer</div>
             </button>
 
             <button
               type="button"
               onClick={() => onSwitchCaller("Caller 2")}
               disabled={isSending}
-              className={`px-2.5 py-2 rounded-md text-left transition-colors cursor-pointer ${
+              className={`px-2.5 py-2 border text-left transition-colors cursor-pointer ${
                 callerLabel === "Caller 2"
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-500 hover:text-zinc-300"
+                  ? "bg-[#F7F7F7] border-[#FF6B1A] border-l-4 text-[#111111]"
+                  : "bg-[#F7F7F7] border-[#BDBDBD] text-[#5E5E5E] hover:border-[#FF6B1A] hover:text-[#111111]"
               }`}
             >
-              <div className="text-[13px] font-medium leading-tight">
-                Caller 2
+              <div className="font-mono-label text-[12px] font-bold leading-tight">
+                CALLER 2
               </div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Genuine</div>
+              <div className="text-[12px] text-[#5E5E5E] mt-0.5">Genuine</div>
             </button>
           </div>
+
+          {Object.entries(scripts || {})
+            .filter(([key]) => key !== "Caller 1" && key !== "Caller 2")
+            .map(([key, sc]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onSwitchCaller(key)}
+                disabled={isSending}
+                className={`w-full px-2.5 py-2 border text-left transition-colors cursor-pointer ${
+                  callerLabel === key
+                    ? "bg-[#F7F7F7] border-[#FF6B1A] border-l-4 text-[#111111]"
+                    : "bg-[#F7F7F7] border-[#BDBDBD] text-[#5E5E5E] hover:border-[#FF6B1A]"
+                }`}
+              >
+                <div className="font-mono-label text-[12px] font-bold">{key}</div>
+                <div className="text-[12px] text-[#5E5E5E] truncate">
+                  {sc.title}
+                </div>
+              </button>
+            ))}
+
           {activeScript?.description && (
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+            <p className="text-[13px] text-[#5E5E5E] leading-snug">
               {activeScript.description}
             </p>
           )}
@@ -134,25 +195,24 @@ export default function CallerPane({
 
         {/* Scripted Stepper */}
         <div className="p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              Script Stepper
-            </span>
-            <span className="text-[11px] font-mono text-zinc-500">
-              {Math.min(nextTurnIndex + 1, turns.length)} / {turns.length || 0}
-            </span>
-          </div>
+          <SectionLabel
+            meta={`${Math.min(nextTurnIndex + 1, turns.length)} / ${
+              turns.length || 0
+            }`}
+          >
+            Script Stepper
+          </SectionLabel>
 
           <div className="flex gap-1">
             {turns.map((_, idx) => (
               <div
                 key={idx}
-                className={`h-1 flex-1 rounded-full transition-colors ${
+                className={`h-1.5 flex-1 border border-[#111111] transition-colors ${
                   idx < nextTurnIndex
-                    ? "bg-cyan-500"
+                    ? "bg-[#FF6B1A]"
                     : idx === nextTurnIndex
-                    ? "bg-cyan-500/40"
-                    : "bg-zinc-800"
+                    ? "bg-[#FF6B1A]/40"
+                    : "bg-[#E4E4E4]"
                 }`}
               />
             ))}
@@ -160,56 +220,64 @@ export default function CallerPane({
 
           {hasNextTurn ? (
             <>
-              <p className="text-[13px] text-zinc-300 leading-relaxed border-l-2 border-zinc-700 pl-2.5">
+              <p className="text-[14px] text-[#111111] leading-snug border-l-2 border-[#111111] pl-2.5 bg-[#F7F7F7] p-2">
                 &ldquo;{upcomingText}&rdquo;
               </p>
               <button
                 type="button"
                 onClick={handleSendNext}
                 disabled={isSending}
-                className="w-full py-2 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-zinc-950 font-semibold text-[13px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="bp-btn-primary w-full py-2.5 px-3 font-mono-label text-[12px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>
                   {isSending
-                    ? "Analyzing..."
-                    : `Send Turn ${nextTurnIndex + 1}`}
+                    ? "ANALYZING..."
+                    : `SEND TURN ${nextTurnIndex + 1}`}
                 </span>
               </button>
             </>
           ) : (
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
-              Script complete. Type a custom line below or switch personas.
+            <p className="font-mono text-[12px] text-[#5E5E5E]">
+              Script complete. Type a custom line below or switch callers.
             </p>
           )}
         </div>
 
-        {/* Olostep Live Probe */}
+        {/* Simulation Probes */}
         <div className="p-4 space-y-2.5">
-          <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            Web Probe
-          </span>
-          <p className="text-[11px] text-zinc-500 leading-relaxed">
-            Inject a real-world India Post phishing claim to trigger Olostep URL
+          <SectionLabel>Simulation Probes</SectionLabel>
+          <p className="text-[13px] text-[#5E5E5E] leading-snug">
+            Inject a fictional NimbusPost phishing claim to trigger simulated URL
             sandboxing.
           </p>
           <button
             type="button"
             onClick={() =>
-              !isSending && onSendCallerMessage(LIVE_OLOSTEP_PROBE, false)
+              !isSending && onSendCallerMessage(SIMULATED_COURIER_PROBE, false)
             }
             disabled={isSending}
-            className="w-full py-2 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-40"
+            className="w-full py-2 px-3 bg-[#F7F7F7] hover:bg-white border border-[#111111] text-[#111111] font-mono-label text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
           >
-            Inject India Post Scam
+            Inject Fake-Courier Scam
           </button>
+
+          {onRunFullDemo && (
+            <button
+              type="button"
+              onClick={onRunFullDemo}
+              disabled={isSending}
+              className="w-full py-2 px-3 bg-[#111111] hover:bg-[#27272a] text-white border border-[#111111] font-mono-label text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Run full two-caller demo
+            </button>
+          )}
         </div>
 
         {baitModeActive && (
-          <div className="p-4">
-            <p className="text-[11px] text-cyan-400 leading-relaxed">
-              Bait active — decoy AI is stalling the caller while extracting
-              IOCs.
+          <div className="p-3.5 bg-[#7C3AED]/10">
+            <p className="font-mono text-[12px] text-[#7C3AED] font-medium leading-snug">
+              Decoy Ramesh active — stalling caller and extracting IOCs.
             </p>
           </div>
         )}
@@ -218,21 +286,23 @@ export default function CallerPane({
       {/* Custom Caller Input */}
       <form
         onSubmit={handleCustomSubmit}
-        className="p-3 border-t border-zinc-800/80 bg-[#09090b] space-y-1.5"
+        className="p-3 border-t border-[#BDBDBD] bg-[#F7F7F7] space-y-1.5"
       >
-        <div className="flex items-center justify-between text-[11px] text-zinc-500 px-0.5">
-          <span>Custom caller line</span>
-          {isListening && <span className="text-red-400">Listening...</span>}
+        <div className="flex items-center justify-between font-mono-label text-[11px] text-[#5E5E5E]">
+          <span>CUSTOM CALLER LINE</span>
+          {isListening && (
+            <span className="text-[#DC2626] font-bold">LISTENING...</span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={toggleVoiceInput}
             title="Speak as caller (Chrome/Edge)"
-            className={`p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+            className={`p-2 border transition-colors cursor-pointer shrink-0 ${
               isListening
-                ? "bg-red-500/15 border-red-500/50 text-red-400"
-                : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                ? "bg-[#DC2626] border-[#111111] text-white"
+                : "bg-[#EDEDED] border-[#111111] text-[#111111] hover:bg-white"
             }`}
           >
             {isListening ? (
@@ -245,19 +315,20 @@ export default function CallerPane({
             type="text"
             value={customText}
             onChange={(e) => setCustomText(e.target.value)}
-            placeholder="Speak or type..."
+            placeholder="Speak or type caller line..."
             disabled={isSending}
-            className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 focus:border-cyan-500/60 focus:outline-none rounded-lg px-2.5 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-600"
+            className="flex-1 min-w-0 px-3 py-2 bg-white border border-[#111111] text-[14px] text-[#111111] placeholder:text-[#5E5E5E]"
           />
           <button
             type="submit"
-            disabled={isSending || !customText.trim()}
-            className="p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-300 border border-zinc-800 transition-colors cursor-pointer shrink-0"
+            disabled={!customText.trim() || isSending}
+            aria-label="Send caller message"
+            className="bp-btn-primary p-2 cursor-pointer disabled:opacity-40 shrink-0"
           >
             <Send className="w-4 h-4" />
           </button>
         </div>
       </form>
-    </div>
+    </Cell>
   );
 }
