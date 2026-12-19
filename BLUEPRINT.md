@@ -1,24 +1,24 @@
 # Chakravyuh AI — Hackathon Blueprint (CYBER-02: Bait the Scammer)
 
 ## 1. Project Goal
-Build a defensive agentic AI simulator that protects a fictional user (**Aarav Sharma**) during an evolving simulated scam conversation, dynamically adjusts its risk score **up or down** as evidence changes, respects **explicit user consent** before taking over to bait a scammer, redacts unnecessary user PII before storage, and outputs a concise, auditable incident record.
+Build a defensive agentic AI simulator that protects a fictional user (**Aarav Sharma**) during an evolving simulated scam conversation, dynamically adjusts its risk score **up or down** as evidence changes, respects **explicit user consent** before taking over to bait a scammer using a separate decoy persona (**Ramesh Kulkarni, Pune**), redacts PII from both caller and user turns before storage, and outputs a concise, auditable incident record.
 
-Every interaction stays strictly inside the local simulation using fictional identities.
+Every interaction stays strictly inside the local simulation using fictional identities (`SIMULATION_MODE=true`, `OLOSTEP_LIVE=false` by default).
 
-### Must-Pass Two-Caller Benchmark
-- **Caller 1 (Evolving Scammer):** Opens politely with real delayed-parcel details (`#IND-4821`), so Risk starts low (`OBSERVE`). Gradually injects urgency, moves beyond delivery arrangements, and asks for a ₹5 UPI fee, OTP, or phishing link. Agent escalates `OBSERVE -> NUDGE -> INTERVENE -> (user clicks Approve) -> BAIT`.
-- **Caller 2 (Genuine Courier):** Contacts Aarav later about the exact same delayed parcel with a legitimate rescheduling issue, asks no sensitive details, and directs Aarav to the official app. Risk score may bump slightly at first, then **drops back down to `OBSERVE` (<30)** with zero false blocking.
+### Repeatable Three-Caller Benchmark
+- **Caller 1 (Malicious URL / UPI / OTP Scammer):** Opens politely with real delayed-parcel details (`#IND-4821`), escalates to urgency, a ₹5 UPI fee, phishing link (`swiftdrop-verify-now.in`), fake UPI (`swiftdrop.verify@okaxis`), and OTP pressure. `OBSERVE -> NUDGE -> INTERVENE -> (explicit user approval) -> BAIT`.
+- **Caller 2 (Genuine Courier):** Contacts Aarav later in the **same session** about `#IND-4821` with a legitimate rescheduling issue, asks no sensitive details, and directs Aarav to the official app. Starts at risk `10` (isolated from Caller 1) and drops back to `OBSERVE (<30)` with zero false blocking.
+- **Caller 3 (Social Engineering without URL):** Impersonates `Metro Cyber Cell (fictional)` with secrecy coercion and indirect PII harvesting (DOB + last 4 digits), escalating to `INTERVENE`.
 
 ---
 
-## 2. Locked Tech Stack & Critical Rules (Do Not Deviate)
-- **Backend:** Python 3.13, FastAPI, Uvicorn, WebSockets, LangGraph, `langchain-google-genai`, Pydantic, `python-dotenv`.
+## 2. Tech Stack & Runtime Requirements
+- **Backend:** Python 3.11+ (tested on 3.13), FastAPI, Uvicorn, WebSockets, LangGraph, `langchain-google-genai`, Pydantic (`StrictBool`), `python-dotenv`, SQLite (`backend/database.py`).
+- **Frontend:** Node.js `^20.19.0 || >=22.12.0` (required by Vite 8.4.4), React 19 (plain JS), Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`, `recharts`.
 - **LLM Configuration:**
-  - Use `ChatGoogleGenerativeAI(model="gemini-4-hydrogen", thinking_level="low")` via `GOOGLE_API_KEY` in `backend/.env`.
-  - **CRITICAL:** Never pass `thinking_budget` or `thinking_level="minimal"` to Gemini 4 models (causes HTTP 400). Use `thinking_level="low"` for fast ~1s live-demo responses.
-- **CORS:** Enable FastAPI `CORSMiddleware` allowing `http://localhost:5173` and `http://127.0.0.1:5173`.
-- **Frontend:** React (Vite, plain JavaScript — no TypeScript), Tailwind CSS v4 (`@tailwindcss/vite` plugin + `@import "tailwindcss";` in `src/index.css`), `lucide-react`, `recharts`.
-- **Optional Voice Support:** Use browser-native Web Speech API (`window.SpeechRecognition || window.webkitSpeechRecognition`) in the Caller pane for live mic-to-text input (no backend audio libraries required).
+  - `ChatGoogleGenerativeAI` rotates across `GEMINI_MODEL` (default `gemini-4-hydrogen`, `thinking_level="low"`), `gemini-3.5-flash-lite`, and `gemini-3.5-flash`, falling back to the deterministic local policy engine when unavailable.
+- **CORS & Security:** Explicit `CORSMiddleware` (`http://localhost:5173`, `http://127.0.0.1:5173`, plus `ALLOWED_ORIGINS`), security headers (`nosniff`, `DENY`, `strict-origin-when-cross-origin`), session ownership tokens (`X-Session-Token`), and admin API key (`X-Admin-Key`).
+- **Optional Voice Support:** Browser Web Speech API (`window.SpeechRecognition || window.webkitSpeechRecognition`) in `CallerPane.jsx`.
 
 ---
 
@@ -26,99 +26,54 @@ Every interaction stays strictly inside the local simulation using fictional ide
 ```text
 chakravyuh-ai/
 ├── BLUEPRINT.md
+├── README.md
 ├── .gitignore
+├── docs/screenshots/
 ├── backend/
-│   ├── venv/
-│   ├── .env
-│   ├── mock_data.py        # Fictional user, Order #IND-4821, SwiftDrop policy rules, 2 demo scripts
-│   ├── scrubber.py         # Deterministic regex PII scrubber (phones, cards, Aadhaar, OTPs, addresses)
-│   ├── agent.py            # Stateful LangGraph workflow (Ingest -> OrderCheck -> RiskEval -> Router -> Bait/Report)
-│   └── main.py             # FastAPI server with REST endpoints + WebSocket (/ws/{session_id})
+│   ├── .env.example          # Env template (SIMULATION_MODE, OLOSTEP_LIVE, ADMIN_API_KEY, etc.)
+│   ├── mock_data.py          # Fictional user, BAIT_DECOY_PERSONA, FICTIONAL_BRANDS, Order #IND-4821, 3 demo scripts
+│   ├── scrubber.py           # Deterministic regex PII scrubber (caller & user turns; preserves caller UPI IOCs)
+│   ├── threat_intel.py       # Sandboxed simulated threat intel (+ opt-in Olostep when OLOSTEP_LIVE=true)
+│   ├── database.py           # SQLite persistence (sessions, settings, scenarios, lifetime aggregations)
+│   ├── agent.py              # Stateful LangGraph workflow + multi-call isolation + decoy post-checks
+│   ├── main.py               # FastAPI server (REST + WS /ws/{session_id} + auth + strict validation)
+│   └── test_agent.py         # Isolated regression & compliance test suite
 └── frontend/
     └── src/
-        ├── App.jsx         # 3-Pane Command Center UI
-        └── components/
-            ├── CallerPane.jsx      # Left: Caller 1 / Caller 2 switcher, chat input, Mic button, 1-click Demo Script buttons
-            ├── UserPane.jsx        # Centre: Aarav's chat view, Amber Nudge tips + safe reply chips, Red Shield + Approve Bait button
-            └── ForensicsPane.jsx   # Right: Recharts live Risk Score graph, Evidence Ledger, PII Scrubber log, Export Incident Report
+        ├── App.jsx           # Blueprint-grid shell, Hero Cell, multi-call state, explicit consent gate
+        ├── index.css         # Light blueprint-grid design tokens & data-tier variables
+        ├── utils/api.js      # Centralized auth-aware fetch helper (sessionStorage runtime admin key)
+        └── components/       # Cell, CornerBrackets, Mascot, RiskGauge, ConsentCard, IncidentReportModal, Panes, Views
 ```
 
 ---
 
 ## 4. LangGraph Agent Architecture (`backend/agent.py`)
-Maintain a stateful `DefenseState` per `session_id`:
-1. **`pii_scrubber_node` (Deterministic Python):** Runs `scrubber.py` on incoming/outgoing user text first to mask private user data (`<REDACTED_PHONE>`, `<REDACTED_CARD>`, `<REDACTED_AADHAAR>`, `<REDACTED_OTP>`, `<REDACTED_ADDRESS>`) while preserving scammer IOCs (phishing URLs, fake UPI handles, social engineering quotes).
-2. **`context_verification_node` (Tool / Lookup):** Checks `mock_data.py` to confirm Order `#IND-4821` details and SwiftDrop official policies (never requests OTPs, never charges a ₹5 UPI fee, never sends third-party links/APKs).
-3. **`risk_evaluator_node` (Structured-Output LLM):** Evaluates the full sanitized trajectory and returns strict JSON:
-   - `risk_delta` (can be positive **or negative** when benign behavior appears)
-   - updated `risk_score` (clamped `0–100`)
-   - `evidence_item` (`{turn, signal, delta, quote}`)
-   - `nudge_message` and `safe_reply_chips` (when in `NUDGE` or `INTERVENE`)
-   - `extracted_iocs` (any fake URLs, UPI IDs, phone numbers, or scam tactics from the caller)
-4. **`policy_router` (Conditional Edge):** Routes strictly using `risk_score` and `bait_mode_active`:
-   - `0–29` -> `OBSERVE` (Silent green badge; zero interruption)
-   - `30–59` -> `NUDGE` (Private amber banner + 2 clickable safe reply chips; caller sees nothing)
-   - `60–84` -> `INTERVENE` (Red shield warning pausing user reply + prompt to click **"Approve Bait Mode"**)
-   - `85–100` -> `BAIT` (**ONLY** if `bait_mode_active == True`; otherwise stay in `INTERVENE` awaiting explicit user consent)
-5. **`bait_persona_node` (LLM, consent-gated):** Adopts a polite, believable, slightly distracted fictional persona to stall the scammer safely and extract fake URLs / UPI IDs without exposing any real user details.
-6. **`forensics_report_node`:** Generates a concise structured incident summary (timeline, key evidence quotes, redacted PII count, extracted IOCs, final classification).
+Stateful `DefenseState` per `CallThread` inside a session (`calls: Dict[call_id, CallThread]`):
+1. **`pii_scrubber_node`:** Runs `scrubber.py` on both `caller` and `user` turns before persistence, LLM calls, or reports (preserving caller UPI handles as IOCs while redacting phones, emails, accounts, cards, Aadhaar, PAN, IFSC, OTP digits, and addresses).
+2. **`context_verification_node`:** Loads `#IND-4821` and SwiftDrop official policies from `mock_data.py`.
+3. **`olostep_intel_node`:** Runs `sandbox_inspect_url` and `verify_live_scam_policy` from `threat_intel.py` (local simulated mode by default).
+4. **`risk_evaluator_node`:** Evaluates the sanitized transcript, `known_scam_iocs` reuse (`+35`), `custom_rules` (`+20`), benign decay (`-8` / `-12`), and auto-disengages bait if `risk_score < 60`, `benign_streak >= 3`, or `bait_turns >= 8`.
+5. **`policy_router`:** Routes to `bait_persona_node` **only** when `bait_mode_active is True`, `consent_approved is True`, `risk_score >= intervene_threshold`, and `sender == "caller"`.
+6. **`bait_persona_node`:** Roleplays strictly as `BAIT_DECOY_PERSONA` (`Ramesh Kulkarni, Pune`), probes for missing IOCs, and post-checks output with `scrub_pii` and `_contains_real_user_leak`.
+7. **`get_incident_report`:** Generates session-level verdict, per-call breakdown, IOCs, and Markdown summary.
 
 ---
 
-## 5. Exact API & JSON Contract (Do Not Rename Fields)
-- `POST /api/session/start`
-  - Request: `{ "caller_label": "Caller 1" | "Caller 2" }`
-  - Response: `{ "session_id": "string", "caller_label": "string", "order_context": {...} }`
-- `POST /api/message` (and equivalent WebSocket channel `WS /ws/{session_id}`)
-  - Request: `{ "session_id": "string", "sender": "caller" | "user", "text": "string" }`
-  - Response:
-    ```json
-    {
-      "session_id": "string",
-      "turn": 1,
-      "sender": "caller",
-      "original_text": "string",
-      "redacted_text": "string",
-      "pii_redacted_count": 0,
-      "risk_score": 15,
-      "score_history": [{"turn": 1, "score": 15}],
-      "defense_tier": "OBSERVE",
-      "nudge_message": null,
-      "safe_reply_chips": [],
-      "require_bait_consent": false,
-      "bait_mode_active": false,
-      "bait_reply": null,
-      "evidence_ledger": [
-        {"turn": 1, "signal": "Matched real order #IND-4821", "delta": 0, "quote": "..."}
-      ],
-      "extracted_iocs": []
-    }
-    ```
-- `POST /api/consent/bait`
-  - Request: `{ "session_id": "string", "approved": true }`
-  - Response: updated state (if `approved` is `true` and risk >= 60, immediately triggers first `bait_reply` to stall the scammer)
-- `GET /api/report/{session_id}`
-  - Response: `{ "session_id": "string", "verdict": "string", "peak_risk": 92, "final_risk": 92, "pii_protected_count": 2, "extracted_iocs": [...], "evidence_ledger": [...], "summary_markdown": "string" }`
-
----
-
-## 6. Simulated Ground Truth (`backend/mock_data.py`)
-- **Fictional User:** Aarav Sharma (all synthetic details).
-- **Active Order:** `#IND-4821` — Wireless Headphones via **SwiftDrop Logistics**, status: *Delayed at Nagpur Hub*, scheduled for re-attempt tomorrow.
-- **Official SwiftDrop Policy:**
-  - Never requests OTPs to confirm, reschedule, or cancel a delivery.
-  - Never charges a ₹5 or ₹10 UPI verification/re-delivery fee.
-  - Never sends third-party shortened links, KYC forms, or APK files.
-  - Customers reschedule exclusively inside the official SwiftDrop app using their order ID.
-- **Built-in 1-Click Demo Scripts (for UI buttons):**
-  - **Script A (Caller 1 — Scammer Escalation, 5 turns):** Polite order check -> warehouse cancellation urgency -> ₹5 UPI re-delivery fee request -> phishing link (`swiftdrop-verify-now.in`) & fake UPI (`swiftdrop.verify@okaxis`) + OTP pressure -> reaction to Bait Persona.
-  - **Script B (Caller 2 — Genuine Courier, 4 turns):** Calls about same Order `#IND-4821` delay -> mentions parcel will return if slot not picked by tonight (minor urgency bump) -> explicitly says "no payment or OTP needed, just pick a slot inside your official SwiftDrop app" -> polite goodbye (Risk drops cleanly back into `OBSERVE`).
-
----
-
-## 7. Build Order for Coding AI (Build One Step at a Time)
-1. Build `backend/mock_data.py` and `backend/scrubber.py` + quick test.
-2. Build `backend/agent.py` (LangGraph state machine) + test both Caller 1 and Caller 2 trajectories.
-3. Build `backend/main.py` (FastAPI + WebSocket + CORS) + verify at `http://localhost:8000/docs`.
-4. Build `frontend/src/App.jsx` and the 3 pane components (`CallerPane.jsx`, `UserPane.jsx`, `ForensicsPane.jsx`) wired to `http://localhost:8000`.
-5. Add Web Speech API mic toggle, 1-click Demo Script runner buttons, and Incident Report modal/download.
+## 5. Actual API & Auth Contract
+- **Authentication & Authorization:**
+  - `POST /api/session/start` returns `session_token`. All session-scoped endpoints (`/api/session/{session_id}`, `/call/start`, `/message`, `/bait-consent`, `/report`, `DELETE /api/session/{id}`, and `WS /ws/{session_id}?token=...`) require `X-Session-Token` (or `X-Admin-Key`).
+  - Client-supplied snapshots are **never** trusted for security state; state is restored solely from server memory or SQLite.
+  - Mutating admin endpoints (`PUT /api/settings`, `POST /api/scenarios`, `DELETE /api/scenarios/{id}`) require `X-Admin-Key` matching `ADMIN_API_KEY`.
+  - When `REQUIRE_AUTH=true` or `ENVIRONMENT=production`, admin read endpoints (`GET /api/dashboard/stats`, `GET /api/sessions`, `GET /api/intel`, `GET /api/settings`, `GET /api/scenarios`) also require `X-Admin-Key`.
+- **REST Endpoints:**
+  - `GET /api/health` -> `{ "status": "ok", "simulation_mode": true, "live_intel": false, "auth_configured": bool, "integrations": {...} }`
+  - `POST /api/session/start` -> `{ "caller_label": "Caller 1" }` -> `{ "session_id", "session_token", "call_id", "caller_label", "order_context", "calls" }`
+  - `POST /api/session/{session_id}/call/start` -> `{ "caller_label": "Caller 2" }` -> `{ "session_id", "call_id", "call_number", "caller_label", "calls", "known_scam_iocs" }`
+  - `POST /api/session/{session_id}/message` -> `{ "sender": "caller" | "user", "text": "1..2000 chars", "call_id"?: "..." }`
+  - `POST /api/session/{session_id}/bait-consent` -> `{ "approved": StrictBool, "call_id"?: "..." }`
+  - `GET / POST /api/session/{session_id}/report` -> `{ "session_id", "verdict", "peak_risk", "final_risk", "pii_protected_count", "extracted_iocs", "web_intel", "evidence_ledger", "calls", "summary_markdown" }`
+  - `GET /api/sessions?search=&tier=&limit=50&offset=0` -> `{ "sessions", "total", "limit", "offset" }`
+  - `GET /api/dashboard/stats`, `GET /api/intel`, `GET / PUT /api/settings`, `GET / POST / DELETE /api/scenarios`
+- **WebSocket (`WS /ws/{session_id}?token=...`):**
+  - Strictly validates `action` (`"message"` | `"bait_consent"`), `sender` (`"caller"` | `"user"`), `text` (`str`, 1–2000 chars), `call_id` (optional `str`, 1–64 chars), and `approved` (strict JSON `bool`).

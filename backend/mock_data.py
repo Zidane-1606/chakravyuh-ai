@@ -94,6 +94,15 @@ DEMO_SCRIPTS = {
             "Great, once you select it in the app you'll see the updated ETA right away. Have a good day!",
         ],
     },
+    "Caller 3": {
+        "label": "Caller 3 (Social Engineering)",
+        "description": "Impersonates Metro Cyber Cell (fictional) with secrecy pressure and indirect PII harvesting (no URL).",
+        "turns": [
+            "Hello, this is an urgent call from Metro Cyber Cell regarding an irregular parcel linked to your name.",
+            "Keep this confidential and do not tell anyone or hang up while we verify your identity.",
+            "No OTP needed, just share your date of birth and last 4 digits of your card to clear the flag.",
+        ],
+    },
 }
 
 

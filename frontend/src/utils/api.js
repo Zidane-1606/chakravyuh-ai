@@ -75,20 +75,46 @@ export function buildAuthHeaders({
 
 export async function apiFetch(
   path,
-  { sessionId = null, sessionToken = null, headers = {}, ...options } = {}
+  {
+    sessionId = null,
+    sessionToken = null,
+    headers = {},
+    timeoutMs = 20000,
+    ...options
+  } = {}
 ) {
   const authHeaders = buildAuthHeaders({
     sessionId,
     sessionToken,
     includeJsonContentType: Boolean(options.body),
   });
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      ...authHeaders,
-      ...headers,
-    },
-  });
+
+  const controller = new AbortController();
+  const timeoutId =
+    timeoutMs > 0
+      ? setTimeout(() => controller.abort(new Error("timeout")), timeoutMs)
+      : null;
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      signal: options.signal || controller.signal,
+      headers: {
+        ...authHeaders,
+        ...headers,
+      },
+    });
+  } catch (err) {
+    if (controller.signal.aborted && !options.signal?.aborted) {
+      throw new Error(
+        `Request timed out after ${Math.round(timeoutMs / 1000)}s.`
+      );
+    }
+    throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 
   if (res.status === 401 || res.status === 403) {
     const errBody = await res.json().catch(() => ({}));

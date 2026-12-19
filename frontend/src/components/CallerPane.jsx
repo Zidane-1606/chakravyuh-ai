@@ -1,16 +1,20 @@
 import { useState, useRef } from "react";
-import { Mic, MicOff, Send, Play } from "lucide-react";
+import {
+  PhoneIncoming,
+  Play,
+  Send,
+  Mic,
+  MicOff,
+  Globe,
+  Zap,
+  RotateCw,
+  AlertTriangle,
+} from "lucide-react";
 import Cell from "./Cell";
 import SectionLabel from "./SectionLabel";
 
-function formatTimer(totalSeconds) {
-  const mins = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
-  const secs = String(totalSeconds % 60).padStart(2, "0");
-  return `${mins}:${secs}`;
-}
-
 const SIMULATED_COURIER_PROBE =
-  "Sir I am calling from NimbusPost customs desk — pay ₹5 UPI verification fee at nimbuspost-verify-parcel.in or share your OTP immediately.";
+  "This is NimbusPost parcel verification. Your package is held at customs. Pay ₹199 duty at https://nimbuspost-verify-parcel.in immediately to avoid legal action.";
 
 export default function CallerPane({
   callerLabel,
@@ -20,41 +24,43 @@ export default function CallerPane({
   onSendCallerMessage,
   onRunFullDemo,
   isSending,
-  callSeconds,
   baitModeActive,
-  calls,
-  activeCallId,
-  onSelectCall,
+  redFlagCount = 0,
+  lastDelta = 0,
+  backendOnline = true,
+  hasActiveSession = true,
+  failedTurn = null,
+  onRetryFailedTurn,
+  onRetryConnection,
 }) {
   const [customText, setCustomText] = useState("");
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef(null);
 
-  const activeScript = scripts?.[callerLabel];
-  const turns = activeScript?.turns || [];
-  const hasNextTurn = nextTurnIndex < turns.length;
-  const upcomingText = hasNextTurn ? turns[nextTurnIndex] : null;
+  const isScammer =
+    callerLabel === "Caller 1 (Scammer)" ||
+    callerLabel === "Caller 3 (Coercion)";
+  const activeScript =
+    scripts?.[callerLabel] || scripts?.["Caller 1 (Scammer)"] || [];
+  const hasMoreScriptTurns = nextTurnIndex < activeScript.length;
+  const nextScriptLine = hasMoreScriptTurns
+    ? activeScript[nextTurnIndex]
+    : null;
 
-  const handleSendNext = () => {
-    if (!upcomingText || isSending) return;
-    onSendCallerMessage(upcomingText, true);
-  };
-
-  const handleCustomSubmit = (e) => {
+  const handleSendCustom = async (e) => {
     e.preventDefault();
     const trimmed = customText.trim();
     if (!trimmed || isSending) return;
-    onSendCallerMessage(trimmed, false);
-    setCustomText("");
+    const ok = await onSendCallerMessage(trimmed, false);
+    if (ok !== false) {
+      setCustomText("");
+    }
   };
 
   const toggleVoiceInput = () => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Voice input requires Chrome or Edge browser.");
-      return;
-    }
+    if (!SpeechRecognition) return;
 
     if (isListening && recognitionRef.current) {
       recognitionRef.current.stop();
@@ -67,263 +73,302 @@ export default function CallerPane({
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
-    recognition.onstart = () => setIsListening(true);
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
     recognition.onresult = (event) => {
-      const spoken = event.results?.[0]?.[0]?.transcript || "";
-      if (spoken) {
-        setCustomText((prev) => (prev ? `${prev} ${spoken}` : spoken));
+      const transcript = event.results?.[0]?.[0]?.transcript || "";
+      if (transcript.trim()) {
+        setCustomText((prev) =>
+          prev ? `${prev} ${transcript.trim()}` : transcript.trim()
+        );
       }
     };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
 
     recognitionRef.current = recognition;
+    setIsListening(true);
     recognition.start();
   };
 
+  const speechSupported =
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
   return (
-    <Cell
-      brackets
-      markerCorner="top-right"
-      className="flex flex-col h-full"
-    >
-      {/* Cell Header */}
-      <div className="px-4 py-3 border-b border-[#BDBDBD] bg-[#F7F7F7] flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 bg-[#111111] inline-block" />
-          <h2 className="font-mono-label text-[13px] font-bold text-[#111111]">
-            CALLER
-          </h2>
+    <Cell className="flex flex-col h-full min-h-[420px] lg:min-h-0">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <PhoneIncoming className="w-4 h-4 text-cyan-400 shrink-0" />
+          <SectionLabel label="Caller simulator" />
         </div>
-        <span className="font-mono text-[12px] text-[#5E5E5E] font-medium">
-          {formatTimer(callSeconds)}
+        <span
+          className={`font-mono text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${
+            redFlagCount > 0
+              ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+              : "bg-zinc-950 border-zinc-800 text-zinc-300"
+          }`}
+        >
+          {redFlagCount} {redFlagCount === 1 ? "red flag" : "red flags"}
+          {lastDelta > 0 ? ` (+${lastDelta})` : ""}
         </span>
       </div>
 
-      {/* Scrollable Sections */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[#BDBDBD]">
-        {/* Call Tabs (Call 1 / Call 2) */}
-        {calls?.length > 0 && (
-          <div className="p-3 bg-[#EDEDED] space-y-1.5">
-            <SectionLabel>Active Call Threads</SectionLabel>
-            <div className="flex flex-wrap gap-1.5">
-              {calls.map((c) => {
-                const isSel = c.call_id === activeCallId;
-                return (
-                  <button
-                    key={c.call_id}
-                    type="button"
-                    onClick={() => onSelectCall?.(c.call_id)}
-                    className={`px-2.5 py-1 border font-mono-label text-[11px] font-semibold cursor-pointer transition-colors ${
-                      isSel
-                        ? "bg-[#111111] text-white border-[#111111]"
-                        : "bg-[#F7F7F7] text-[#111111] border-[#BDBDBD] hover:border-[#FF6B1A]"
-                    }`}
-                  >
-                    Call {c.call_number} ({c.caller_label})
-                  </button>
-                );
-              })}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Offline / Failed Turn Recovery */}
+        {(!backendOnline || !hasActiveSession) && (
+          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/40 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 text-xs text-zinc-200">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">
+                Backend disconnected. Reconnect to start a call.
+              </span>
             </div>
+            {onRetryConnection && (
+              <button
+                type="button"
+                onClick={onRetryConnection}
+                disabled={isSending}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-cyan-400 cursor-pointer shrink-0 disabled:opacity-40"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>Retry</span>
+              </button>
+            )}
           </div>
         )}
 
-        {/* Persona Switcher */}
-        <div className="p-4 space-y-2.5">
-          <SectionLabel>Start New Call Persona</SectionLabel>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSwitchCaller("Caller 1")}
-              disabled={isSending}
-              className={`px-2.5 py-2 border text-left transition-colors cursor-pointer ${
-                callerLabel === "Caller 1"
-                  ? "bg-[#F7F7F7] border-[#FF6B1A] border-l-4 text-[#111111]"
-                  : "bg-[#F7F7F7] border-[#BDBDBD] text-[#5E5E5E] hover:border-[#FF6B1A] hover:text-[#111111]"
-              }`}
-            >
-              <div className="font-mono-label text-[12px] font-bold leading-tight">
-                CALLER 1
-              </div>
-              <div className="text-[12px] text-[#5E5E5E] mt-0.5">Scammer</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSwitchCaller("Caller 2")}
-              disabled={isSending}
-              className={`px-2.5 py-2 border text-left transition-colors cursor-pointer ${
-                callerLabel === "Caller 2"
-                  ? "bg-[#F7F7F7] border-[#FF6B1A] border-l-4 text-[#111111]"
-                  : "bg-[#F7F7F7] border-[#BDBDBD] text-[#5E5E5E] hover:border-[#FF6B1A] hover:text-[#111111]"
-              }`}
-            >
-              <div className="font-mono-label text-[12px] font-bold leading-tight">
-                CALLER 2
-              </div>
-              <div className="text-[12px] text-[#5E5E5E] mt-0.5">Genuine</div>
-            </button>
-          </div>
-
-          {Object.entries(scripts || {})
-            .filter(([key]) => key !== "Caller 1" && key !== "Caller 2")
-            .map(([key, sc]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => onSwitchCaller(key)}
-                disabled={isSending}
-                className={`w-full px-2.5 py-2 border text-left transition-colors cursor-pointer ${
-                  callerLabel === key
-                    ? "bg-[#F7F7F7] border-[#FF6B1A] border-l-4 text-[#111111]"
-                    : "bg-[#F7F7F7] border-[#BDBDBD] text-[#5E5E5E] hover:border-[#FF6B1A]"
-                }`}
-              >
-                <div className="font-mono-label text-[12px] font-bold">{key}</div>
-                <div className="text-[12px] text-[#5E5E5E] truncate">
-                  {sc.title}
-                </div>
-              </button>
-            ))}
-
-          {activeScript?.description && (
-            <p className="text-[13px] text-[#5E5E5E] leading-snug">
-              {activeScript.description}
-            </p>
-          )}
-        </div>
-
-        {/* Scripted Stepper */}
-        <div className="p-4 space-y-3">
-          <SectionLabel
-            meta={`${Math.min(nextTurnIndex + 1, turns.length)} / ${
-              turns.length || 0
-            }`}
-          >
-            Script Stepper
-          </SectionLabel>
-
-          <div className="flex gap-1">
-            {turns.map((_, idx) => (
-              <div
-                key={idx}
-                className={`h-1.5 flex-1 border border-[#111111] transition-colors ${
-                  idx < nextTurnIndex
-                    ? "bg-[#FF6B1A]"
-                    : idx === nextTurnIndex
-                    ? "bg-[#FF6B1A]/40"
-                    : "bg-[#E4E4E4]"
-                }`}
-              />
-            ))}
-          </div>
-
-          {hasNextTurn ? (
-            <>
-              <p className="text-[14px] text-[#111111] leading-snug border-l-2 border-[#111111] pl-2.5 bg-[#F7F7F7] p-2">
-                &ldquo;{upcomingText}&rdquo;
-              </p>
+        {failedTurn?.sender === "caller" && backendOnline && hasActiveSession && (
+          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/40 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 text-xs text-zinc-200">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">
+                {failedTurn.message || "Last caller line failed to send."}
+              </span>
+            </div>
+            {onRetryFailedTurn && (
               <button
                 type="button"
-                onClick={handleSendNext}
+                onClick={onRetryFailedTurn}
                 disabled={isSending}
-                className="bp-btn-primary w-full py-2.5 px-3 font-mono-label text-[12px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-cyan-400 cursor-pointer shrink-0 disabled:opacity-40"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>
-                  {isSending
-                    ? "ANALYZING..."
-                    : `SEND TURN ${nextTurnIndex + 1}`}
-                </span>
+                <RotateCw className="w-3 h-3" />
+                <span>Retry</span>
               </button>
-            </>
-          ) : (
-            <p className="font-mono text-[12px] text-[#5E5E5E]">
-              Script complete. Type a custom line below or switch callers.
-            </p>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
-        {/* Simulation Probes */}
-        <div className="p-4 space-y-2.5">
-          <SectionLabel>Simulation Probes</SectionLabel>
-          <p className="text-[13px] text-[#5E5E5E] leading-snug">
-            Inject a fictional NimbusPost phishing claim to trigger simulated URL
-            sandboxing.
+        {/* Caller Persona Switcher */}
+        <div className="space-y-2">
+          <SectionLabel label="Caller scenario" />
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              {
+                key: "Caller 1 (Scammer)",
+                title: "Caller 1",
+                sub: "Scammer",
+              },
+              {
+                key: "Caller 2 (Genuine)",
+                title: "Caller 2",
+                sub: "Genuine",
+              },
+              {
+                key: "Caller 3 (Coercion)",
+                title: "Caller 3",
+                sub: "Coercion",
+              },
+            ].map((p) => {
+              const active = callerLabel === p.key;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => onSwitchCaller(p.key)}
+                  disabled={isSending}
+                  className={`p-2 rounded-lg border text-left cursor-pointer disabled:opacity-45 transition-colors min-w-0 ${
+                    active
+                      ? "bg-cyan-500/15 text-zinc-100 border-cyan-500/55"
+                      : "bg-zinc-950/70 text-zinc-300 border-zinc-800 hover:text-zinc-100 hover:border-cyan-500/35"
+                  }`}
+                >
+                  <div className="text-xs font-semibold leading-tight truncate">
+                    {p.title}
+                  </div>
+                  <div
+                    className={`text-xs mt-0.5 truncate ${
+                      active ? "text-cyan-300" : "text-zinc-400"
+                    }`}
+                  >
+                    {p.sub}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-zinc-300 leading-relaxed">
+            {callerLabel === "Caller 1 (Scammer)"
+              ? "Starts polite with real parcel details, then escalates to ₹5 UPI fee, phishing link, and OTP pressure."
+              : callerLabel === "Caller 3 (Coercion)"
+              ? "Uses fake law-enforcement coercion (Metro Cyber Cell) and digital arrest threats to extract Aadhaar/UPI."
+              : "Calls about the same delayed parcel #IND-4821, mentions cutoff urgency, then directs to the official app with zero sensitive asks."}
           </p>
+        </div>
+
+        {/* Script Stepper */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <SectionLabel
+              label="Script stepper"
+              meta={
+                activeScript.length === 0
+                  ? "Not loaded"
+                  : `${Math.min(nextTurnIndex + 1, activeScript.length)} / ${
+                      activeScript.length
+                    }`
+              }
+            />
+          </div>
+
+          {activeScript.length > 0 && (
+            <div className="grid grid-cols-5 gap-1">
+              {activeScript.map((_, idx) => (
+                <div
+                  key={idx}
+                  className={`h-1.5 rounded-full transition-colors ${
+                    idx < nextTurnIndex
+                      ? "bg-cyan-400"
+                      : idx === nextTurnIndex
+                      ? "bg-cyan-500/70"
+                      : "bg-zinc-800"
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+
+          <div className="p-3 rounded-lg bg-zinc-950/80 border border-zinc-800">
+            {activeScript.length === 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-zinc-300 font-mono">
+                  Scripts unavailable. Reconnect backend to load turns.
+                </p>
+                {onRetryConnection && (
+                  <button
+                    type="button"
+                    onClick={onRetryConnection}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-900 border border-zinc-700 text-xs font-medium text-cyan-400 cursor-pointer shrink-0"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    <span>Retry</span>
+                  </button>
+                )}
+              </div>
+            ) : hasMoreScriptTurns ? (
+              <p className="text-[13px] text-zinc-100 leading-relaxed">
+                &ldquo;{nextScriptLine}&rdquo;
+              </p>
+            ) : (
+              <p className="text-xs text-zinc-300 font-mono">
+                Script complete. Type a custom line below or switch callers.
+              </p>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() =>
-              !isSending && onSendCallerMessage(SIMULATED_COURIER_PROBE, false)
+              hasMoreScriptTurns && onSendCallerMessage(nextScriptLine, true)
             }
-            disabled={isSending}
-            className="w-full py-2 px-3 bg-[#F7F7F7] hover:bg-white border border-[#111111] text-[#111111] font-mono-label text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
+            disabled={!hasMoreScriptTurns || isSending || !hasActiveSession}
+            className="ai-btn-primary w-full py-2 px-4 rounded-lg inline-flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            Inject Fake-Courier Scam
+            <Play className="w-3.5 h-3.5" />
+            <span>
+              {activeScript.length === 0
+                ? "Scripts unavailable"
+                : hasMoreScriptTurns
+                ? `Send turn ${nextTurnIndex + 1}`
+                : "Script complete"}
+            </span>
           </button>
 
           {onRunFullDemo && (
             <button
               type="button"
               onClick={onRunFullDemo}
-              disabled={isSending}
-              className="w-full py-2 px-3 bg-[#111111] hover:bg-[#27272a] text-white border border-[#111111] font-mono-label text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
+              disabled={isSending || !backendOnline}
+              className="w-full py-2 px-3 rounded-lg bg-zinc-950/75 hover:bg-zinc-800 text-cyan-300 border border-zinc-800 hover:border-cyan-500/45 inline-flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-40 transition-colors"
             >
-              Run full two-caller demo
+              <Zap className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Run two-caller demo</span>
             </button>
           )}
         </div>
 
-        {baitModeActive && (
-          <div className="p-3.5 bg-[#7C3AED]/10">
-            <p className="font-mono text-[12px] text-[#7C3AED] font-medium leading-snug">
-              Decoy Ramesh active — stalling caller and extracting IOCs.
-            </p>
+        {/* Simulated Threat Intel Probe */}
+        <div className="space-y-2 pt-3 border-t border-zinc-800">
+          <SectionLabel label="Simulated phishing probe" />
+          <button
+            type="button"
+            onClick={() => onSendCallerMessage(SIMULATED_COURIER_PROBE, false)}
+            disabled={isSending || !hasActiveSession}
+            className="w-full py-2 px-3 rounded-lg bg-zinc-950/75 hover:bg-zinc-800 text-zinc-100 border border-zinc-800 hover:border-cyan-500/45 inline-flex items-center justify-center gap-2 text-xs font-medium cursor-pointer disabled:opacity-40 transition-colors"
+          >
+            <Globe className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Inject fake-courier scam</span>
+          </button>
+        </div>
+
+        {baitModeActive && isScammer && (
+          <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/40 text-xs text-zinc-200 leading-relaxed">
+            <span className="font-semibold text-red-300 block mb-1">
+              Decoy engaged
+            </span>
+            Send harmless filler like &ldquo;hi&rdquo; or &ldquo;how are
+            you&rdquo; to observe risk decay, or continue scam lines.
           </div>
         )}
       </div>
 
-      {/* Custom Caller Input */}
+      {/* Custom Caller Line */}
       <form
-        onSubmit={handleCustomSubmit}
-        className="p-3 border-t border-[#BDBDBD] bg-[#F7F7F7] space-y-1.5"
+        onSubmit={handleSendCustom}
+        className="p-3 border-t border-zinc-800 bg-zinc-950/70"
       >
-        <div className="flex items-center justify-between font-mono-label text-[11px] text-[#5E5E5E]">
-          <span>CUSTOM CALLER LINE</span>
-          {isListening && (
-            <span className="text-[#DC2626] font-bold">LISTENING...</span>
-          )}
-        </div>
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={toggleVoiceInput}
-            title="Speak as caller (Chrome/Edge)"
-            className={`p-2 border transition-colors cursor-pointer shrink-0 ${
-              isListening
-                ? "bg-[#DC2626] border-[#111111] text-white"
-                : "bg-[#EDEDED] border-[#111111] text-[#111111] hover:bg-white"
-            }`}
-          >
-            {isListening ? (
-              <MicOff className="w-4 h-4" />
-            ) : (
-              <Mic className="w-4 h-4" />
-            )}
-          </button>
+          {speechSupported && (
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              aria-label={isListening ? "Stop voice input" : "Start voice input"}
+              className={`p-2 rounded-lg border cursor-pointer shrink-0 transition-colors ${
+                isListening
+                  ? "bg-amber-500/20 text-amber-400 border-amber-500/50"
+                  : "bg-zinc-900 text-zinc-300 hover:text-zinc-100 border-zinc-800"
+              }`}
+            >
+              {isListening ? (
+                <MicOff className="w-4 h-4" />
+              ) : (
+                <Mic className="w-4 h-4" />
+              )}
+            </button>
+          )}
           <input
             type="text"
             value={customText}
             onChange={(e) => setCustomText(e.target.value)}
-            placeholder="Speak or type caller line..."
+            placeholder="Type custom caller line..."
             disabled={isSending}
-            className="flex-1 min-w-0 px-3 py-2 bg-white border border-[#111111] text-[14px] text-[#111111] placeholder:text-[#5E5E5E]"
+            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-[13px] text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-cyan-500"
           />
           <button
             type="submit"
             disabled={!customText.trim() || isSending}
-            aria-label="Send caller message"
-            className="bp-btn-primary p-2 cursor-pointer disabled:opacity-40 shrink-0"
+            aria-label="Send custom caller line"
+            className="ai-btn-primary p-2 rounded-lg cursor-pointer disabled:opacity-40 shrink-0"
           >
             <Send className="w-4 h-4" />
           </button>

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { X, FileDown, Copy, Check } from "lucide-react";
-import CornerBrackets from "./CornerBrackets";
+import { X, FileDown, Copy, Check, ShieldCheck } from "lucide-react";
+import SectionLabel from "./SectionLabel";
 
 export default function IncidentReportModal({
   report,
@@ -20,30 +20,28 @@ export default function IncidentReportModal({
 
   const verdictColor =
     report.peak_risk >= 60
-      ? "text-[#DC2626]"
+      ? "text-amber-400"
       : report.peak_risk >= 30
-      ? "text-[#D97706]"
-      : "text-[#16A34A]";
+      ? "text-cyan-300"
+      : "text-cyan-400";
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 flex justify-end"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-label="Incident Report"
     >
-      <div className="w-full max-w-2xl h-full bg-[#EDEDED] border-l-2 border-[#111111] flex flex-col overflow-hidden animate-slide-in">
-        {/* Form Header */}
-        <div className="px-5 py-4 bg-[#F7F7F7] border-b border-[#BDBDBD] flex items-center justify-between gap-3">
+      <div className="w-full max-w-2xl h-full bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-hidden animate-fade-slide shadow-2xl">
+        {/* Header */}
+        <div className="px-4 py-3 bg-zinc-950/90 border-b border-zinc-800 flex items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 bg-[#FF6B1A] inline-block" />
-              <span className="font-mono-label text-[12px] text-[#5E5E5E] font-semibold">
-                CHAKRAVYUH AI · INCIDENT FORM
-              </span>
+              <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+              <SectionLabel label="Chakravyuh AI forensic audit record" />
             </div>
-            <h2 className="font-display text-xl font-black text-[#111111] mt-0.5">
-              FORENSIC AUDIT RECORD
+            <h2 className="font-display text-lg font-semibold text-zinc-100 mt-0.5">
+              Incident report
             </h2>
           </div>
 
@@ -51,43 +49,41 @@ export default function IncidentReportModal({
             type="button"
             onClick={onClose}
             aria-label="Close incident report"
-            className="p-2 bg-[#EDEDED] hover:bg-[#E4E4E4] border border-[#111111] text-[#111111] cursor-pointer"
+            className="p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Scrollable Printed Form Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {/* Verdict Box */}
-          <div className="relative p-4 bg-[#F7F7F7] border border-[#BDBDBD]">
-            <CornerBrackets markerCorner="top-right" />
-            <div className="font-mono-label text-[12px] text-[#5E5E5E]">
-              FINAL CLASSIFICATION
-            </div>
+          <div className="p-4 rounded-lg bg-zinc-950/80 border border-zinc-800">
+            <SectionLabel label="Final classification" />
             <div
-              className={`font-display text-2xl sm:text-3xl font-black mt-1 leading-tight ${verdictColor}`}
+              className={`font-display text-xl sm:text-2xl font-semibold mt-1 leading-tight ${verdictColor}`}
             >
               {report.verdict}
             </div>
           </div>
 
           {/* Key Mono Metrics */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: "SESSION ID", value: report.session_id },
-              { label: "PEAK RISK", value: `${report.peak_risk}/100` },
-              { label: "FINAL RISK", value: `${report.final_risk}/100` },
-              { label: "PII MASKED", value: String(report.pii_protected_count ?? 0) },
+              { label: "Session ID", value: report.session_id },
+              { label: "Peak risk", value: `${report.peak_risk}/100` },
+              { label: "Final risk", value: `${report.final_risk}/100` },
+              {
+                label: "PII masked",
+                value: String(report.pii_protected_count ?? 0),
+              },
             ].map((m) => (
               <div
                 key={m.label}
-                className="p-3 bg-[#F7F7F7] border border-[#BDBDBD]"
+                className="p-3 rounded-lg bg-zinc-950/80 border border-zinc-800"
               >
-                <div className="font-mono-label text-[11px] text-[#5E5E5E]">
-                  {m.label}
-                </div>
-                <div className="font-mono text-lg font-bold text-[#111111] mt-1">
+                <SectionLabel label={m.label} />
+                <div className="font-mono text-base font-semibold text-zinc-100 mt-1">
                   {m.value}
                 </div>
               </div>
@@ -98,56 +94,49 @@ export default function IncidentReportModal({
           {(report.calls || []).map((c) => (
             <div
               key={c.call_id}
-              className="relative p-4 bg-[#F7F7F7] border border-[#BDBDBD] space-y-3"
+              className="p-4 rounded-lg bg-zinc-950/75 border border-zinc-800 space-y-3"
             >
-              <CornerBrackets size={8} />
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#BDBDBD] pb-2">
-                <span className="font-mono-label text-[12px] font-bold text-[#111111]">
-                  CALL {c.call_number} · {c.caller_label} ({c.call_id})
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                <span className="text-xs font-semibold text-cyan-300">
+                  Call {c.call_number} ({c.caller_label})
                 </span>
-                <span className="font-mono text-[12px] font-bold text-[#111111]">
-                  PEAK {c.peak_risk}/100 · {c.defense_tier}
+                <span className="font-mono text-xs font-semibold text-zinc-100">
+                  Peak {c.peak_risk}/100 · {c.defense_tier}
                 </span>
               </div>
 
               <div>
-                <div className="font-mono-label text-[11px] text-[#5E5E5E] mb-1">
-                  EXTRACTED IOCS
-                </div>
+                <SectionLabel label="Extracted IOCs" />
                 {c.extracted_iocs?.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
                     {c.extracted_iocs.map((ioc, i) => (
                       <span
                         key={i}
-                        className="font-mono text-[12px] px-2 py-0.5 bg-[#EDEDED] border border-[#111111] text-[#111111]"
+                        className="font-mono text-xs px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-cyan-300"
                       >
                         {ioc}
                       </span>
                     ))}
                   </div>
                 ) : (
-                  <p className="font-mono text-[12px] text-[#5E5E5E]">
+                  <p className="font-mono text-xs text-zinc-400 mt-1">
                     None captured
                   </p>
                 )}
               </div>
 
               <div>
-                <div className="font-mono-label text-[11px] text-[#5E5E5E] mb-1">
-                  EVIDENCE TIMELINE
-                </div>
-                <div className="space-y-1.5">
+                <SectionLabel label="Evidence timeline" />
+                <div className="space-y-1.5 mt-1.5">
                   {(c.evidence_ledger || []).map((e, idx) => (
                     <div
                       key={idx}
-                      className="text-[13px] border-l-2 border-[#111111] pl-2.5"
+                      className="text-[13px] border-l-2 border-cyan-500/50 pl-3 py-0.5"
                     >
-                      <span className="font-mono text-[12px] font-bold mr-1.5">
+                      <span className="font-mono text-xs font-semibold text-cyan-300 mr-1.5">
                         T{e.turn} ({e.delta > 0 ? `+${e.delta}` : e.delta}):
                       </span>
-                      <span className="font-semibold text-[#111111]">
-                        {e.signal}
-                      </span>
+                      <span className="text-zinc-200">{e.signal}</span>
                     </div>
                   ))}
                 </div>
@@ -157,27 +146,27 @@ export default function IncidentReportModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 bg-[#F7F7F7] border-t border-[#BDBDBD] flex items-center justify-end gap-3">
+        <div className="px-4 py-3 bg-zinc-950/90 border-t border-zinc-800 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#EDEDED] hover:bg-[#E4E4E4] border border-[#111111] font-mono-label text-[12px] font-semibold text-[#111111] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 cursor-pointer transition-colors"
           >
             {copied ? (
-              <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+              <Check className="w-3.5 h-3.5 text-cyan-400" />
             ) : (
-              <Copy className="w-3.5 h-3.5" />
+              <Copy className="w-3.5 h-3.5 text-cyan-300" />
             )}
-            <span>{copied ? "COPIED" : "COPY SUMMARY"}</span>
+            <span>{copied ? "Copied" : "Copy summary"}</span>
           </button>
 
           <button
             type="button"
             onClick={onDownloadMd}
-            className="bp-btn-primary bp-btn-clip inline-flex items-center gap-1.5 px-4 py-2 font-mono-label text-[12px] font-bold cursor-pointer"
+            className="ai-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>DOWNLOAD .MD</span>
+            <span>Download .md</span>
           </button>
         </div>
       </div>

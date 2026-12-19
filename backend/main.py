@@ -192,12 +192,12 @@ class StartCallRequest(BaseModel):
 class MessageRequest(BaseModel):
     sender: Literal["caller", "user"]
     text: str = Field(min_length=1, max_length=2000)
-    call_id: Optional[str] = None
+    call_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
 class BaitConsentRequest(BaseModel):
     approved: StrictBool
-    call_id: Optional[str] = None
+    call_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
 class ReportRequest(BaseModel):
@@ -514,26 +514,58 @@ async def session_websocket(websocket: WebSocket, session_id: str):
                 await websocket.send_json({"error": "Invalid JSON payload"})
                 continue
 
-            action = payload.get("action", "message")
-            call_id = payload.get("call_id")
+            action = payload.get("action")
+            if not isinstance(action, str) or action not in {"message", "bait_consent"}:
+                await websocket.send_json(
+                    {"error": "Unsupported action. Must be 'message' or 'bait_consent'."}
+                )
+                continue
+
+            raw_call_id = payload.get("call_id")
+            if raw_call_id is not None:
+                if not isinstance(raw_call_id, str) or not (1 <= len(raw_call_id.strip()) <= 64):
+                    await websocket.send_json(
+                        {"error": "Invalid call_id. Must be a non-empty string (max 64 chars)."}
+                    )
+                    continue
+                call_id = raw_call_id.strip()
+            else:
+                call_id = None
 
             if action == "message":
                 sender = payload.get("sender")
-                if sender not in {"caller", "user"}:
+                if not isinstance(sender, str) or sender not in {"caller", "user"}:
                     await websocket.send_json(
                         {"error": "Invalid sender. Must be 'caller' or 'user'."}
                     )
                     continue
-                text = str(payload.get("text", "")).strip()
+
+                raw_text = payload.get("text")
+                if not isinstance(raw_text, str):
+                    await websocket.send_json(
+                        {"error": "Invalid text. Must be a string."}
+                    )
+                    continue
+                text = raw_text.strip()
                 if not text:
                     await websocket.send_json({"error": "Empty message"})
                     continue
-                result = process_message(
-                    session_id=session_id,
-                    sender=sender,
-                    text=text,
-                    call_id=call_id,
-                )
+                if len(text) > 2000:
+                    await websocket.send_json(
+                        {"error": "Message too long. Maximum 2000 characters allowed."}
+                    )
+                    continue
+
+                try:
+                    result = process_message(
+                        session_id=session_id,
+                        sender=sender,
+                        text=text,
+                        call_id=call_id,
+                    )
+                except KeyError:
+                    await websocket.send_json({"error": "Unknown call_id or session_id"})
+                    continue
                 await websocket.send_json(result)
 
             elif action == "bait_consent":
@@ -545,15 +577,16 @@ async def session_websocket(websocket: WebSocket, session_id: str):
                         }
                     )
                     continue
-                result = set_bait_consent(
-                    session_id=session_id,
-                    approved=approved,
-                    call_id=call_id,
-                )
+                try:
+                    result = set_bait_consent(
+                        session_id=session_id,
+                        approved=approved,
+                        call_id=call_id,
+                    )
+                except KeyError:
+                    await websocket.send_json({"error": "Unknown call_id or session_id"})
+                    continue
                 await websocket.send_json(result)
-
-            else:
-                await websocket.send_json({"error": "Unsupported action"})
 
     except WebSocketDisconnect:
         return

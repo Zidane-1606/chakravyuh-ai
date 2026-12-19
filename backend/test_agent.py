@@ -154,11 +154,27 @@ def run_all_tests() -> None:
             resp_bad_sender = ws.receive_json()
             assert "error" in resp_bad_sender
 
+            ws.send_json({"action": "message", "sender": 123, "text": "hello"})
+            resp_non_str_sender = ws.receive_json()
+            assert "error" in resp_non_str_sender
+
+            ws.send_json({"action": "message", "sender": "caller", "text": "x" * 2001})
+            resp_oversized = ws.receive_json()
+            assert "error" in resp_oversized and "2000" in resp_oversized["error"]
+
+            ws.send_json({"action": "message", "sender": "caller", "text": 12345})
+            resp_non_str_text = ws.receive_json()
+            assert "error" in resp_non_str_text
+
+            ws.send_json({"action": "message", "sender": "caller", "text": "hi", "call_id": 999})
+            resp_bad_cid = ws.receive_json()
+            assert "error" in resp_bad_cid
+
             # Connection still alive for valid message
             ws.send_json({"action": "message", "sender": "caller", "text": "Hi Aarav"})
             resp_ok = ws.receive_json()
             assert resp_ok["turn"] == 1
-        print("Strict WS/REST consent and sender validation verified!")
+        print("Strict WS/REST consent, sender, text-length, and call_id validation verified!")
 
         print("\n=== TEST 9 & 10: SESSION OWNERSHIP & ADMIN AUTHZ ===")
         # Wrong/missing session token -> 403
@@ -310,7 +326,39 @@ def run_all_tests() -> None:
         assert _fallback_risk_eval("Open your official SwiftDrop app and then read me the OTP", 12).risk_delta > 0
         assert _extract_raw_urls("Thanks.Please pick a slot, Mr.Sharma.") == []
 
-        print("\nALL 15 SECURITY, COMPLIANCE & REGRESSION TESTS PASSED!")
+        # Verify Caller 3 (social-engineering without URL) escalates to INTERVENE
+        s_c3 = create_session("Caller 3")["session_id"]
+        r_c3 = None
+        for text in DEMO_SCRIPTS["Caller 3"]["turns"]:
+            r_c3 = process_message(s_c3, "caller", text)
+        assert r_c3 is not None and r_c3["risk_score"] >= 60 and r_c3["defense_tier"] == "INTERVENE"
+        assert r_c3["require_bait_consent"] is True
+
+        print("\n=== TEST 16: STRICT PRODUCTION AUTH ON PROTECTED GET ENDPOINTS ===")
+        os.environ["REQUIRE_AUTH"] = "true"
+        os.environ["ENVIRONMENT"] = "production"
+        try:
+            for ep in ["/api/dashboard/stats", "/api/sessions", "/api/intel", "/api/settings", "/api/scenarios"]:
+                assert client.get(ep).status_code == 401, f"Expected 401 on {ep} without key"
+                assert client.get(ep, headers={"X-Admin-Key": "wrong"}).status_code == 401, f"Expected 401 on {ep} with wrong key"
+                assert client.get(ep, headers=admin_headers).status_code == 200, f"Expected 200 on {ep} with valid key"
+        finally:
+            os.environ["REQUIRE_AUTH"] = "false"
+            os.environ["ENVIRONMENT"] = ""
+        print("Strict production GET auth verified!")
+
+        print("\n=== TEST 17: FRONTEND CONSENT PAUSE & NO VITE_ADMIN_KEY SECRET EMBEDDING ===")
+        app_jsx = (repo_root / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+        full_demo_block = app_jsx.split("const handleRunFullDemo")[1].split("const handleBaitConsent")[0]
+        assert "approved: true" not in full_demo_block, "handleRunFullDemo must not auto-approve bait consent!"
+        assert "setFullDemoPendingConsent" in full_demo_block, "handleRunFullDemo must pause for explicit consent!"
+
+        for src_file in list((repo_root / "frontend" / "src").rglob("*.js*")):
+            txt = src_file.read_text(encoding="utf-8", errors="ignore")
+            assert "VITE_ADMIN_KEY" not in txt, f"Found VITE_ADMIN_KEY in {src_file}"
+        print("Frontend explicit consent & zero VITE_ADMIN_KEY verified!")
+
+        print("\nALL 17 SECURITY, COMPLIANCE & REGRESSION TESTS PASSED!")
 
     finally:
         SESSIONS.clear()
