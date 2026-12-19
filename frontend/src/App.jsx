@@ -22,41 +22,12 @@ import HomeView from "./components/HomeView";
 import HistoryView from "./components/HistoryView";
 import IntelView from "./components/IntelView";
 import SettingsView from "./components/SettingsView";
-
-const API_BASE = (
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
-).replace(/\/$/, "");
-
-function getStoredTokens() {
-  try {
-    return JSON.parse(localStorage.getItem("chakravyuh_session_tokens") || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveSessionToken(sid, token) {
-  if (!sid || !token) return;
-  try {
-    const map = getStoredTokens();
-    map[sid] = token;
-    localStorage.setItem("chakravyuh_session_tokens", JSON.stringify(map));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function getSessionAuthHeaders(sid, tokenOverride = null) {
-  const headers = { "Content-Type": "application/json" };
-  const tok = tokenOverride || (sid ? getStoredTokens()[sid] : null);
-  if (tok) headers["X-Session-Token"] = tok;
-  const adminKey =
-    localStorage.getItem("chakravyuh_admin_key") ||
-    import.meta.env.VITE_ADMIN_KEY ||
-    "";
-  if (adminKey) headers["X-Admin-Key"] = adminKey;
-  return headers;
-}
+import {
+  API_BASE,
+  apiFetch,
+  getStoredSessionTokens,
+  saveSessionToken,
+} from "./utils/api";
 
 const NAV_ITEMS = [
   { id: "home", label: "HOME", icon: Home },
@@ -105,6 +76,7 @@ export default function App() {
   const [liveIntel, setLiveIntel] = useState(false);
 
   const [isSending, setIsSending] = useState(false);
+  const [fullDemoPendingConsent, setFullDemoPendingConsent] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportData, setReportData] = useState(null);
@@ -112,33 +84,9 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState(null);
   const [callSeconds, setCallSeconds] = useState(0);
 
-  const buildSnapshot = () => ({
-    call_id: activeCallId,
-    caller_label: callerLabel,
-    turn: turnCount,
-    pii_protected_total: piiProtectedTotal,
-    messages: messages.map((m) => ({
-      turn: m.turn,
-      sender: m.sender,
-      text: m.text,
-    })),
-    risk_score: riskScore,
-    score_history: scoreHistory,
-    defense_tier: defenseTier,
-    nudge_message: nudgeMessage,
-    safe_reply_chips: safeReplyChips,
-    require_bait_consent: requireBaitConsent,
-    bait_mode_active: baitModeActive,
-    bait_auto_disengaged: baitAutoDisengaged,
-    bait_turns: baitTurns,
-    evidence_ledger: evidenceLedger,
-    extracted_iocs: extractedIocs,
-    web_intel: webIntel,
-    engine: engineUsed,
-  });
-
   const startFreshSession = useCallback(async (label = "Caller 1") => {
     setErrorBanner(null);
+    setFullDemoPendingConsent(null);
     setCallerLabel(label);
     setActiveCallId("call-1");
     setCallsSummary([]);
@@ -275,14 +223,12 @@ export default function App() {
       if (!targetSessionId) return startFreshSession(label);
       setErrorBanner(null);
       try {
-        const res = await fetch(
-          `${API_BASE}/api/session/${targetSessionId}/call/start`,
-          {
-            method: "POST",
-            headers: getSessionAuthHeaders(targetSessionId, sessionToken),
-            body: JSON.stringify({ caller_label: label }),
-          }
-        );
+        const res = await apiFetch(`/api/session/${targetSessionId}/call/start`, {
+          method: "POST",
+          sessionId: targetSessionId,
+          sessionToken,
+          body: JSON.stringify({ caller_label: label }),
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const freshCall = {
@@ -313,7 +259,7 @@ export default function App() {
         return null;
       }
     },
-    [sessionId, startFreshSession, syncViewFromCallObj]
+    [sessionId, sessionToken, startFreshSession, syncViewFromCallObj]
   );
 
   const handleSelectCallTab = useCallback(
@@ -340,13 +286,11 @@ export default function App() {
     async (id) => {
       setErrorBanner(null);
       try {
-        const res = await fetch(`${API_BASE}/api/session/${id}`, {
-          headers: getSessionAuthHeaders(id),
-        });
+        const res = await apiFetch(`/api/session/${id}`, { sessionId: id });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         setSessionId(data.session_id);
-        setSessionToken(getStoredTokens()[data.session_id] || null);
+        setSessionToken(getStoredSessionTokens()[data.session_id] || null);
         setPiiProtectedTotal(data.pii_protected_total || 0);
         if (data.calls) {
           setCallsMap(data.calls);
@@ -431,9 +375,10 @@ export default function App() {
     setErrorBanner(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/session/${sessionId}/message`, {
+      const res = await apiFetch(`/api/session/${sessionId}/message`, {
         method: "POST",
-        headers: getSessionAuthHeaders(sessionId, sessionToken),
+        sessionId,
+        sessionToken,
         body: JSON.stringify({
           sender,
           text,
@@ -478,76 +423,87 @@ export default function App() {
     }
   };
 
+  const playCaller2Demo = async (sid, tok) => {
+    const call2 = await startNewCallInSession("Caller 2", sid);
+    if (!call2?.call_id) return;
+    const cid = call2.call_id;
+    let localMsgs = [];
+    const script2 = scripts["Caller 2"]?.turns || [];
+    for (let j = 0; j < script2.length; j += 1) {
+      const res2 = await apiFetch(`/api/session/${sid}/message`, {
+        method: "POST",
+        sessionId: sid,
+        sessionToken: tok,
+        body: JSON.stringify({ sender: "caller", text: script2[j], call_id: cid }),
+      });
+      if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
+      const d2 = await res2.json();
+      localMsgs = [
+        ...localMsgs,
+        {
+          id: `${cid}-${d2.turn}-caller-${j}`,
+          turn: d2.turn,
+          sender: "caller",
+          text: d2.redacted_text,
+          piiRedactedCount: 0,
+        },
+      ];
+      setMessages(localMsgs);
+      setNextTurnIndex(j + 1);
+      applyAgentState(d2, localMsgs);
+    }
+  };
+
   const handleRunFullDemo = async () => {
     if (isSending) return;
     setActiveTab("simulator");
     setIsSending(true);
     setErrorBanner(null);
+    setFullDemoPendingConsent(null);
 
     try {
       const started = await startFreshSession("Caller 1");
       if (!started?.session_id) return;
       const sid = started.session_id;
       const tok = started.session_token || null;
-      let cid = started.call_id || "call-1";
+      const cid = started.call_id || "call-1";
       let localMsgs = [];
+      let reachedConsent = false;
 
       const script1 = scripts["Caller 1"]?.turns || [];
       for (let i = 0; i < script1.length; i += 1) {
-        const res = await fetch(`${API_BASE}/api/session/${sid}/message`, {
+        const res = await apiFetch(`/api/session/${sid}/message`, {
           method: "POST",
-          headers: getSessionAuthHeaders(sid, tok),
+          sessionId: sid,
+          sessionToken: tok,
           body: JSON.stringify({ sender: "caller", text: script1[i], call_id: cid }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
         localMsgs = [
           ...localMsgs,
-          { id: `${cid}-${d.turn}-caller-${i}`, turn: d.turn, sender: "caller", text: d.redacted_text, piiRedactedCount: 0 },
+          {
+            id: `${cid}-${d.turn}-caller-${i}`,
+            turn: d.turn,
+            sender: "caller",
+            text: d.redacted_text,
+            piiRedactedCount: 0,
+          },
         ];
         setMessages(localMsgs);
         setNextTurnIndex(i + 1);
         applyAgentState(d, localMsgs);
-      }
-
-      const baitRes = await fetch(`${API_BASE}/api/session/${sid}/bait-consent`, {
-        method: "POST",
-        headers: getSessionAuthHeaders(sid, tok),
-        body: JSON.stringify({ approved: true, call_id: cid }),
-      });
-      if (baitRes.ok) {
-        const bd = await baitRes.json();
-        if (bd.bait_reply) {
-          localMsgs = [
-            ...localMsgs,
-            { id: `${cid}-bait-${Date.now()}`, turn: bd.turn, sender: "bait_agent", text: bd.bait_reply, piiRedactedCount: 0 },
-          ];
-          setMessages(localMsgs);
-          applyAgentState(bd, localMsgs);
+        if (d.require_bait_consent) {
+          reachedConsent = true;
+          break;
         }
       }
 
-      const call2 = await startNewCallInSession("Caller 2", sid);
-      if (call2?.call_id) {
-        cid = call2.call_id;
-        localMsgs = [];
-        const script2 = scripts["Caller 2"]?.turns || [];
-        for (let j = 0; j < script2.length; j += 1) {
-          const res2 = await fetch(`${API_BASE}/api/session/${sid}/message`, {
-            method: "POST",
-            headers: getSessionAuthHeaders(sid, tok),
-            body: JSON.stringify({ sender: "caller", text: script2[j], call_id: cid }),
-          });
-          if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
-          const d2 = await res2.json();
-          localMsgs = [
-            ...localMsgs,
-            { id: `${cid}-${d2.turn}-caller-${j}`, turn: d2.turn, sender: "caller", text: d2.redacted_text, piiRedactedCount: 0 },
-          ];
-          setMessages(localMsgs);
-          setNextTurnIndex(j + 1);
-          applyAgentState(d2, localMsgs);
-        }
+      if (reachedConsent) {
+        // Pause and require explicit user decision on ConsentCard before continuing
+        setFullDemoPendingConsent({ sid, tok, call1Id: cid });
+      } else {
+        await playCaller2Demo(sid, tok);
       }
     } catch {
       setErrorBanner("Could not complete two-caller demo.");
@@ -562,17 +518,15 @@ export default function App() {
     setErrorBanner(null);
 
     try {
-      const res = await fetch(
-        `${API_BASE}/api/session/${sessionId}/bait-consent`,
-        {
-          method: "POST",
-          headers: getSessionAuthHeaders(sessionId, sessionToken),
-          body: JSON.stringify({
-            approved,
-            call_id: activeCallId,
-          }),
-        }
-      );
+      const res = await apiFetch(`/api/session/${sessionId}/bait-consent`, {
+        method: "POST",
+        sessionId,
+        sessionToken,
+        body: JSON.stringify({
+          approved,
+          call_id: activeCallId,
+        }),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
@@ -591,6 +545,12 @@ export default function App() {
         setMessages(nextMsgs);
       }
       applyAgentState(data, nextMsgs);
+
+      if (fullDemoPendingConsent && fullDemoPendingConsent.sid === sessionId) {
+        const { sid, tok } = fullDemoPendingConsent;
+        setFullDemoPendingConsent(null);
+        await playCaller2Demo(sid, tok);
+      }
     } catch {
       setErrorBanner("Could not update Bait Mode consent. Please retry.");
     } finally {
@@ -602,9 +562,10 @@ export default function App() {
     if (!sessionId || isExporting) return null;
     setIsExporting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/session/${sessionId}/report`, {
+      const res = await apiFetch(`/api/session/${sessionId}/report`, {
         method: "POST",
-        headers: getSessionAuthHeaders(sessionId, sessionToken),
+        sessionId,
+        sessionToken,
         body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -776,15 +737,15 @@ export default function App() {
       )}
 
       {activeTab === "history" && (
-        <HistoryView apiBase={API_BASE} onOpenSession={openSessionById} />
+        <HistoryView onOpenSession={openSessionById} onNavigate={setActiveTab} />
       )}
 
       {activeTab === "intel" && (
-        <IntelView apiBase={API_BASE} onOpenSession={openSessionById} />
+        <IntelView onOpenSession={openSessionById} onNavigate={setActiveTab} />
       )}
 
       {activeTab === "settings" && (
-        <SettingsView apiBase={API_BASE} onScenariosChanged={refreshScripts} />
+        <SettingsView onScenariosChanged={refreshScripts} />
       )}
 
       {activeTab === "simulator" && (

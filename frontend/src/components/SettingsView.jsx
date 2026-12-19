@@ -1,8 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Sliders, Plus, Trash2, Save, Check } from "lucide-react";
 import Cell from "./Cell";
+import {
+  apiFetch,
+  AuthError,
+  getRuntimeAdminKey,
+  setRuntimeAdminKey,
+} from "../utils/api";
 
-export default function SettingsView({ apiBase, onScenariosChanged }) {
+export default function SettingsView({ onScenariosChanged }) {
   const [settings, setSettings] = useState({
     nudge_threshold: 30,
     intervene_threshold: 60,
@@ -12,9 +18,7 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
     custom_rules: [],
   });
   const [newRule, setNewRule] = useState("");
-  const [adminKey, setAdminKey] = useState(
-    () => localStorage.getItem("chakravyuh_admin_key") || import.meta.env.VITE_ADMIN_KEY || ""
-  );
+  const [adminKey, setAdminKey] = useState(() => getRuntimeAdminKey());
   const [authError, setAuthError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
@@ -26,46 +30,35 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
   const [turnsText, setTurnsText] = useState("");
   const [creating, setCreating] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const [sRes, scRes] = await Promise.all([
-          fetch(`${apiBase}/api/settings`),
-          fetch(`${apiBase}/api/scenarios`),
-        ]);
-        if (sRes.ok && active) {
-          const sData = await sRes.json();
-          setSettings((prev) => ({ ...prev, ...sData }));
-        }
-        if (scRes.ok && active) {
-          const scData = await scRes.json();
-          setCustomScenarios(scData.custom || []);
-        }
-      } catch {
-        // ignore
+  const loadSettingsData = useCallback(async () => {
+    setAuthError(null);
+    try {
+      const [sRes, scRes] = await Promise.all([
+        apiFetch("/api/settings"),
+        apiFetch("/api/scenarios"),
+      ]);
+      if (sRes.ok) {
+        const sData = await sRes.json();
+        setSettings((prev) => ({ ...prev, ...sData }));
+      }
+      if (scRes.ok) {
+        const scData = await scRes.json();
+        setCustomScenarios(scData.custom || []);
+      }
+    } catch (err) {
+      if (err instanceof AuthError) {
+        setAuthError(err.message);
       }
     }
-    load();
-    return () => {
-      active = false;
-    };
-  }, [apiBase]);
+  }, []);
 
-  const getAdminHeaders = () => {
-    const headers = { "Content-Type": "application/json" };
-    if (adminKey.trim()) headers["X-Admin-Key"] = adminKey.trim();
-    return headers;
-  };
+  useEffect(() => {
+    loadSettingsData();
+  }, [loadSettingsData]);
 
   const handleAdminKeyChange = (val) => {
     setAdminKey(val);
-    try {
-      if (val.trim()) localStorage.setItem("chakravyuh_admin_key", val.trim());
-      else localStorage.removeItem("chakravyuh_admin_key");
-    } catch {
-      // ignore
-    }
+    setRuntimeAdminKey(val);
   };
 
   const handleAddRule = () => {
@@ -91,9 +84,8 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
     setSaving(true);
     setAuthError(null);
     try {
-      const res = await fetch(`${apiBase}/api/settings`, {
+      const res = await apiFetch("/api/settings", {
         method: "PUT",
-        headers: getAdminHeaders(),
         body: JSON.stringify(settings),
       });
       if (!res.ok) {
@@ -105,6 +97,8 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
       setSettings((prev) => ({ ...prev, ...updated }));
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2000);
+    } catch (err) {
+      setAuthError(err.message);
     } finally {
       setSaving(false);
     }
@@ -121,9 +115,8 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
     setCreating(true);
     setAuthError(null);
     try {
-      const res = await fetch(`${apiBase}/api/scenarios`, {
+      const res = await apiFetch("/api/scenarios", {
         method: "POST",
-        headers: getAdminHeaders(),
         body: JSON.stringify({
           label: label.trim(),
           title: title.trim(),
@@ -143,19 +136,24 @@ export default function SettingsView({ apiBase, onScenariosChanged }) {
       setDescription("");
       setTurnsText("");
       onScenariosChanged?.();
+    } catch (err) {
+      setAuthError(err.message);
     } finally {
       setCreating(false);
     }
   };
 
   const handleDeleteScenario = async (id) => {
-    const res = await fetch(`${apiBase}/api/scenarios/${id}`, {
-      method: "DELETE",
-      headers: getAdminHeaders(),
-    });
-    if (res.ok) {
-      setCustomScenarios((prev) => prev.filter((s) => s.id !== id));
-      onScenariosChanged?.();
+    try {
+      const res = await apiFetch(`/api/scenarios/${id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setCustomScenarios((prev) => prev.filter((s) => s.id !== id));
+        onScenariosChanged?.();
+      }
+    } catch (err) {
+      setAuthError(err.message);
     }
   };
 

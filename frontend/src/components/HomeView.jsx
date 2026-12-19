@@ -10,6 +10,7 @@ import {
   Clock,
 } from "lucide-react";
 import Cell from "./Cell";
+import { apiFetch, AuthError } from "../utils/api";
 
 const TIER_BADGES = {
   OBSERVE: "bg-[#16A34A]/15 text-[#16A34A] border-[#16A34A]",
@@ -19,7 +20,6 @@ const TIER_BADGES = {
 };
 
 export default function HomeView({
-  apiBase,
   orderContext,
   onLaunchSimulator,
   onRunFullDemo,
@@ -28,18 +28,22 @@ export default function HomeView({
 }) {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState(null);
 
   useEffect(() => {
     let active = true;
     async function load() {
+      setAuthError(null);
       try {
-        const res = await fetch(`${apiBase}/api/dashboard/stats`);
+        const res = await apiFetch("/api/dashboard/stats");
         if (res.ok) {
           const data = await res.json();
           if (active) setStats(data);
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        if (active && err instanceof AuthError) {
+          setAuthError(err.message);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -48,7 +52,7 @@ export default function HomeView({
     return () => {
       active = false;
     };
-  }, [apiBase]);
+  }, []);
 
   const kpis = [
     { label: "CALLS ANALYZED", value: stats?.total_sessions ?? 0, icon: Activity, color: "text-[#111111]" },
@@ -60,6 +64,20 @@ export default function HomeView({
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-7xl mx-auto space-y-4">
+        {authError && (
+          <div className="p-3.5 bg-[#DC2626] text-white border border-[#111111] flex items-center justify-between gap-3">
+            <span className="font-mono text-[12px] font-bold">
+              AUTH REQUIRED: {authError}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate("settings")}
+              className="px-3 py-1 bg-white text-[#111111] border border-[#111111] font-mono-label text-[11px] font-bold cursor-pointer"
+            >
+              ENTER ADMIN KEY
+            </button>
+          </div>
+        )}
         {/* Blueprint Intro Cell */}
         <Cell brackets markerCorner="top-right" raised className="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">

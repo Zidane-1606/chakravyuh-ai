@@ -1,23 +1,28 @@
 import { useEffect, useState } from "react";
 import { Radar, Globe, Copy, Check } from "lucide-react";
 import Cell from "./Cell";
+import { apiFetch, AuthError } from "../utils/api";
 
-export default function IntelView({ apiBase, onOpenSession }) {
+export default function IntelView({ onOpenSession, onNavigate }) {
   const [data, setData] = useState({ ioc_records: [], web_intel_records: [] });
   const [loading, setLoading] = useState(true);
   const [copiedIdx, setCopiedIdx] = useState(null);
+  const [authError, setAuthError] = useState(null);
 
   useEffect(() => {
     let active = true;
     async function load() {
+      setAuthError(null);
       try {
-        const res = await fetch(`${apiBase}/api/intel`);
+        const res = await apiFetch("/api/intel");
         if (res.ok) {
           const json = await res.json();
           if (active) setData(json);
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        if (active && err instanceof AuthError) {
+          setAuthError(err.message);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -26,7 +31,7 @@ export default function IntelView({ apiBase, onOpenSession }) {
     return () => {
       active = false;
     };
-  }, [apiBase]);
+  }, []);
 
   const copyText = (text, key) => {
     navigator.clipboard?.writeText(text);
@@ -37,6 +42,22 @@ export default function IntelView({ apiBase, onOpenSession }) {
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-7xl mx-auto space-y-4">
+        {authError && (
+          <div className="p-3.5 bg-[#DC2626] text-white border border-[#111111] flex items-center justify-between gap-3">
+            <span className="font-mono text-[12px] font-bold">
+              AUTH REQUIRED: {authError}
+            </span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate("settings")}
+                className="px-3 py-1 bg-white text-[#111111] border border-[#111111] font-mono-label text-[11px] font-bold cursor-pointer"
+              >
+                ENTER ADMIN KEY
+              </button>
+            )}
+          </div>
+        )}
         <Cell raised className="p-4">
           <h2 className="font-mono-label text-[14px] font-bold text-[#111111] flex items-center gap-2">
             <Radar className="w-4 h-4 text-[#FF6B1A]" />

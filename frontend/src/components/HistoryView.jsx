@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Search, Trash2, Download, ExternalLink, History } from "lucide-react";
 import Cell from "./Cell";
+import { apiFetch, AuthError } from "../utils/api";
 
 const TIER_BADGES = {
   OBSERVE: "bg-[#16A34A]/15 text-[#16A34A] border-[#16A34A]",
@@ -9,63 +10,54 @@ const TIER_BADGES = {
   BAIT: "bg-[#7C3AED]/15 text-[#7C3AED] border-[#7C3AED]",
 };
 
-export default function HistoryView({ apiBase, onOpenSession }) {
+export default function HistoryView({ onOpenSession, onNavigate }) {
   const [sessions, setSessions] = useState([]);
   const [search, setSearch] = useState("");
   const [tier, setTier] = useState("");
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState(null);
 
   const fetchSessions = useCallback(async () => {
     setLoading(true);
+    setAuthError(null);
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set("search", search.trim());
       if (tier) params.set("tier", tier);
-      const res = await fetch(`${apiBase}/api/sessions?${params.toString()}`);
+      const res = await apiFetch(`/api/sessions?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setSessions(data.sessions || []);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (err instanceof AuthError) {
+        setAuthError(err.message);
+      }
     } finally {
       setLoading(false);
     }
-  }, [apiBase, search, tier]);
+  }, [search, tier]);
 
   useEffect(() => {
     fetchSessions();
   }, [fetchSessions]);
 
-  const getAuthHeaders = (sessionId) => {
-    const headers = {};
-    try {
-      const tokens = JSON.parse(localStorage.getItem("chakravyuh_session_tokens") || "{}");
-      if (tokens[sessionId]) headers["X-Session-Token"] = tokens[sessionId];
-      const adminKey = localStorage.getItem("chakravyuh_admin_key") || import.meta.env.VITE_ADMIN_KEY || "";
-      if (adminKey) headers["X-Admin-Key"] = adminKey;
-    } catch {
-      // ignore
-    }
-    return headers;
-  };
-
   const handleDelete = async (sessionId) => {
     try {
-      const res = await fetch(`${apiBase}/api/session/${sessionId}`, {
+      const res = await apiFetch(`/api/session/${sessionId}`, {
         method: "DELETE",
-        headers: getAuthHeaders(sessionId),
+        sessionId,
       });
       if (res.ok) setSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
-    } catch {
-      // ignore
+    } catch (err) {
+      if (err instanceof AuthError) setAuthError(err.message);
     }
   };
 
   const handleDownload = async (sessionId) => {
     try {
-      const res = await fetch(`${apiBase}/api/session/${sessionId}/report`, {
-        headers: getAuthHeaders(sessionId),
+      const res = await apiFetch(`/api/session/${sessionId}/report`, {
+        sessionId,
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -86,6 +78,22 @@ export default function HistoryView({ apiBase, onOpenSession }) {
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-7xl mx-auto space-y-4">
+        {authError && (
+          <div className="p-3.5 bg-[#DC2626] text-white border border-[#111111] flex items-center justify-between gap-3">
+            <span className="font-mono text-[12px] font-bold">
+              AUTH REQUIRED: {authError}
+            </span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate("settings")}
+                className="px-3 py-1 bg-white text-[#111111] border border-[#111111] font-mono-label text-[11px] font-bold cursor-pointer"
+              >
+                ENTER ADMIN KEY
+              </button>
+            )}
+          </div>
+        )}
         <Cell raised className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="font-mono-label text-[14px] font-bold text-[#111111] flex items-center gap-2">
