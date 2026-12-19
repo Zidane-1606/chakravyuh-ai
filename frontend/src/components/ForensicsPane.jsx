@@ -343,6 +343,11 @@ export default function ForensicsPane({
                       <span className="inline-flex items-center gap-1.5 text-[#5E5E5E]">
                         <span className={`w-2 h-2 ${bulletColor} inline-block`} />
                         TURN {entry.turn}
+                        {entry.engine && (
+                          <span className="px-1 py-0.5 text-[10px] border border-[#BDBDBD] bg-[#F7F7F7] text-[#111111]">
+                            {entry.engine === "gemini" ? "GEMINI" : "LOCAL RULE"}
+                          </span>
+                        )}
                       </span>
                       <span className={`px-1.5 py-0.5 border font-bold text-[11px] ${badgeStyle}`}>
                         {delta > 0 ? `+${delta}` : delta}
