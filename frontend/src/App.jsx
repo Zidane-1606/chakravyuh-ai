@@ -1,12 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import {
-  Shield,
-  RotateCcw,
-  Wifi,
-  WifiOff,
-  AlertTriangle,
-  Sparkles,
-} from "lucide-react";
+import { Shield, RotateCcw, AlertTriangle } from "lucide-react";
 import CallerPane from "./components/CallerPane";
 import UserPane from "./components/UserPane";
 import ForensicsPane from "./components/ForensicsPane";
@@ -278,95 +271,69 @@ export default function App() {
     }
   };
 
-  const ambientGlow =
-    defenseTier === "BAIT"
-      ? "from-violet-950/50 via-slate-950 to-slate-950"
-      : defenseTier === "INTERVENE"
-      ? "from-rose-950/50 via-slate-950 to-slate-950"
-      : defenseTier === "NUDGE"
-      ? "from-amber-950/35 via-slate-950 to-slate-950"
-      : "from-cyan-950/35 via-slate-950 to-slate-950";
-
   return (
-    <div
-      className={`min-h-screen lg:h-screen flex flex-col bg-gradient-to-br ${ambientGlow} text-slate-100 transition-colors duration-500`}
-    >
-      {/* Top Cyber-Command Navbar */}
-      <header className="px-4 sm:px-6 py-3 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center text-slate-950 shadow-lg shadow-cyan-500/20">
-            <Shield className="w-5 h-5 stroke-[2.5]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-bold tracking-tight text-white">
-                CHAKRAVYUH <span className="text-cyan-400">AI</span>
-              </h1>
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/35 text-indigo-300">
-                <Sparkles className="w-2.5 h-2.5" />
-                Gemini + Olostep Intel
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Real-Time Anti-Scam Shield, Zero-Leak Scrubber &amp; Consent-Gated Bait Agent
-            </p>
-          </div>
+    <div className="min-h-screen lg:h-screen flex flex-col bg-[#09090b] text-zinc-100">
+      {/* Top Bar */}
+      <header className="h-13 px-4 sm:px-5 border-b border-zinc-800/90 bg-[#09090b] flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Shield className="w-4 h-4 text-cyan-400 shrink-0" />
+          <h1 className="text-sm font-semibold tracking-tight text-zinc-100 whitespace-nowrap">
+            Chakravyuh AI
+          </h1>
+          <span className="hidden md:inline text-zinc-700">/</span>
+          <p className="hidden md:block text-[11px] text-zinc-500 truncate">
+            Real-time call defense · Gemini &amp; Olostep
+          </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-4 shrink-0">
           {sessionId && (
-            <span className="hidden md:inline-block text-[11px] font-mono text-slate-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-800">
-              SID: {sessionId}
+            <span className="hidden sm:inline text-[11px] font-mono text-zinc-500">
+              {sessionId}
             </span>
           )}
 
-          <span
-            className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border ${
-              backendOnline
-                ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
-                : "bg-rose-500/15 border-rose-500/40 text-rose-300"
-            }`}
-          >
-            {backendOnline ? (
-              <Wifi className="w-3.5 h-3.5" />
-            ) : (
-              <WifiOff className="w-3.5 h-3.5" />
-            )}
-            <span>{backendOnline ? "Engine Live" : "Offline"}</span>
-          </span>
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                backendOnline ? "bg-emerald-400" : "bg-red-500"
+              }`}
+            />
+            <span>{backendOnline ? "Live" : "Offline"}</span>
+          </div>
 
           <button
             type="button"
             onClick={() => startFreshSession(callerLabel)}
             disabled={isSending}
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition-colors cursor-pointer disabled:opacity-40"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Call</span>
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
           </button>
         </div>
       </header>
 
       {/* Error Banner */}
       {errorBanner && (
-        <div className="mx-4 mt-3 px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 py-2 border-b border-red-500/30 bg-red-500/10 text-red-300 text-[13px] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
             <span>{errorBanner}</span>
           </div>
           <button
             type="button"
             onClick={() => startFreshSession(callerLabel)}
-            className="px-2.5 py-1 rounded-md bg-rose-500/25 hover:bg-rose-500/35 text-rose-100 font-semibold cursor-pointer"
+            className="text-[11px] font-medium px-2.5 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 cursor-pointer"
           >
             Retry
           </button>
         </div>
       )}
 
-      {/* 3-Pane Cyber-Command Workspace */}
-      <main className="flex-1 min-h-0 p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 overflow-y-auto lg:overflow-hidden">
-        <div className="lg:col-span-3 min-h-[500px] lg:min-h-0 lg:h-full">
+      {/* Flush 3-Column Workspace: Quiet Left Rail | Hero Center | Quiet Right Rail */}
+      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+        <aside className="lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-800/90 bg-[#0c0c0e] lg:h-full min-h-0">
           <CallerPane
             callerLabel={callerLabel}
             onSwitchCaller={(label) => startFreshSession(label)}
@@ -376,13 +343,12 @@ export default function App() {
               handleSendMessage("caller", text, isScripted)
             }
             isSending={isSending}
-            defenseTier={defenseTier}
             callSeconds={callSeconds}
             baitModeActive={baitModeActive}
           />
-        </div>
+        </aside>
 
-        <div className="lg:col-span-5 min-h-[560px] lg:min-h-0 lg:h-full">
+        <section className="flex-1 min-w-0 bg-[#09090b] lg:h-full min-h-0">
           <UserPane
             messages={messages}
             orderContext={orderContext}
@@ -396,9 +362,9 @@ export default function App() {
             isSending={isSending}
             piiProtectedTotal={piiProtectedTotal}
           />
-        </div>
+        </section>
 
-        <div className="lg:col-span-4 min-h-[520px] lg:min-h-0 lg:h-full">
+        <aside className="lg:w-84 shrink-0 border-t lg:border-t-0 lg:border-l border-zinc-800/90 bg-[#0c0c0e] lg:h-full min-h-0">
           <ForensicsPane
             riskScore={riskScore}
             scoreHistory={scoreHistory}
@@ -410,7 +376,7 @@ export default function App() {
             isExporting={isExporting}
             hasMessages={messages.length > 0}
           />
-        </div>
+        </aside>
       </main>
     </div>
   );

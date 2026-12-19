@@ -1,27 +1,18 @@
 import { useState, useEffect, useRef } from "react";
-import {
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
-  Bot,
-  Send,
-  Lock,
-  Sparkles,
-  AlertOctagon,
-  Package,
-  User,
-} from "lucide-react";
+import { Send, Lock } from "lucide-react";
 
-const REDACTION_SPLIT_RE = /(\[REDACTED_[A-Z0-9_]+\])/g;
+const REDACTION_SPLIT_RE = /([<[]REDACTED_[A-Z0-9_]+[>\]])/g;
 
 function renderWithRedactionPills(text) {
   const parts = String(text || "").split(REDACTION_SPLIT_RE);
   return parts.map((part, idx) => {
-    if (part.startsWith("[REDACTED_") && part.endsWith("]")) {
+    const isAngle = part.startsWith("<REDACTED_") && part.endsWith(">");
+    const isSquare = part.startsWith("[REDACTED_") && part.endsWith("]");
+    if (isAngle || isSquare) {
       return (
         <span
           key={idx}
-          className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-mono text-[10px] font-semibold tracking-tight align-middle shadow-sm shadow-emerald-500/15"
+          className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 font-mono text-[11px] font-medium align-middle"
         >
           <Lock className="w-2.5 h-2.5 shrink-0" />
           {part.slice(1, -1)}
@@ -32,27 +23,18 @@ function renderWithRedactionPills(text) {
   });
 }
 
-const TIER_STYLES = {
-  OBSERVE: {
-    badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
-    border: "border-slate-800/90",
-    label: "OBSERVE • SAFE",
-  },
-  NUDGE: {
-    badge: "bg-amber-500/15 text-amber-300 border-amber-500/50",
-    border: "border-amber-500/40",
-    label: "NUDGE • CAUTION",
-  },
-  INTERVENE: {
-    badge: "bg-rose-500/20 text-rose-200 border-rose-500/60 animate-pulse",
-    border: "border-rose-500/50",
-    label: "INTERVENE • HIGH RISK",
-  },
-  BAIT: {
-    badge: "bg-violet-500/20 text-violet-200 border-violet-500/60",
-    border: "border-violet-500/50",
-    label: "CHAKRAVYUH BAIT ACTIVE",
-  },
+const TIER_PILL = {
+  OBSERVE: "bg-zinc-800/80 text-zinc-300 border-zinc-700",
+  NUDGE: "bg-amber-500/15 text-amber-300 border-amber-500/40",
+  INTERVENE: "bg-red-500/15 text-red-300 border-red-500/40",
+  BAIT: "bg-cyan-500/15 text-cyan-300 border-cyan-500/40",
+};
+
+const TIER_LABEL = {
+  OBSERVE: "Observe",
+  NUDGE: "Nudge · Caution",
+  INTERVENE: "Intervene · High Risk",
+  BAIT: "Bait Active",
 };
 
 export default function UserPane({
@@ -75,8 +57,9 @@ export default function UserPane({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, nudgeMessage, requireBaitConsent]);
 
-  const tierCfg = TIER_STYLES[defenseTier] || TIER_STYLES.OBSERVE;
   const order = orderContext?.order;
+  const pillStyle = TIER_PILL[defenseTier] || TIER_PILL.OBSERVE;
+  const pillLabel = TIER_LABEL[defenseTier] || TIER_LABEL.OBSERVE;
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -94,74 +77,50 @@ export default function UserPane({
   };
 
   return (
-    <section
-      className={`flex flex-col h-full bg-slate-900/75 backdrop-blur-md border ${tierCfg.border} rounded-2xl overflow-hidden shadow-xl transition-colors duration-300`}
-    >
-      {/* Header */}
-      <div className="px-4 py-3.5 border-b border-slate-800/80 bg-slate-950/70 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-slate-800/90 border border-slate-700/70 flex items-center justify-center text-emerald-400">
-            {defenseTier === "INTERVENE" ? (
-              <ShieldAlert className="w-4 h-4 text-rose-400" />
-            ) : defenseTier === "BAIT" ? (
-              <Bot className="w-4 h-4 text-violet-400" />
+    <div className="flex flex-col h-full">
+      {/* Center Hero Header (Single Defense Status Pill Lives Here) */}
+      <div className="px-5 py-3 border-b border-zinc-800/80 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-medium text-zinc-100 truncate">
+            {orderContext?.user_name || "Aarav Sharma"}&apos;s Call Shield
+          </h2>
+          <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
+            {order ? (
+              <>
+                <span className="font-mono text-zinc-400">
+                  {order.order_id}
+                </span>
+                {" · "}
+                {order.item}
+                {" · "}
+                {order.payment_status}
+              </>
             ) : (
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              "Zero-leak PII scrubber active"
             )}
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100 tracking-wide">
-              {orderContext?.user_name || "Aarav Sharma"}&apos;s Protected Shield
-            </h2>
-            <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
-              <Lock className="w-3 h-3 text-emerald-400" />
-              Zero-Leak PII Scrubber ({piiProtectedTotal || 0} item
-              {piiProtectedTotal === 1 ? "" : "s"} masked)
-            </p>
-          </div>
+            {" · "}
+            {piiProtectedTotal || 0} PII masked
+          </p>
         </div>
 
         <span
-          className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full border ${tierCfg.badge}`}
+          className={`text-[11px] font-medium px-2.5 py-1 rounded-full border shrink-0 ${pillStyle}`}
         >
-          {tierCfg.label}
+          {pillLabel}
         </span>
       </div>
 
-      {/* Ground-Truth Order Verification Bar */}
-      {order && (
-        <div className="px-4 py-2 bg-slate-950/45 border-b border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-2 text-slate-300">
-            <Package className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span className="font-mono font-semibold text-cyan-300">
-              {order.order_id}
-            </span>
-            <span className="text-slate-500">•</span>
-            <span className="truncate max-w-[180px] sm:max-w-none">
-              {order.item}
-            </span>
-          </div>
-          <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-medium text-[10px]">
-            {order.payment_status}
-          </span>
-        </div>
-      )}
-
       {/* Live Conversation Transcript */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center px-6 py-8">
-            <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mb-3">
-              <Shield className="w-6 h-6 text-cyan-400" />
-            </div>
-            <h3 className="text-sm font-semibold text-slate-200">
-              Chakravyuh Real-Time Shield Standing By
-            </h3>
-            <p className="text-xs text-slate-400 mt-1.5 max-w-sm leading-relaxed">
-              Click <strong className="text-cyan-300">Send Turn 1</strong> on
-              the left panel to begin the incoming call simulation. Every turn
-              is cross-checked against official policy and scrubbed for
-              confidential PII.
+          <div className="h-full flex flex-col items-center justify-center text-center px-6">
+            <p className="text-sm font-medium text-zinc-200">
+              Standing by for incoming call
+            </p>
+            <p className="text-[13px] text-zinc-500 mt-1.5 max-w-md leading-relaxed">
+              Click <span className="text-zinc-200">Send Turn 1</span> in the
+              left panel to simulate the call. Every turn is checked against
+              policy and scrubbed for confidential PII.
             </p>
           </div>
         ) : (
@@ -176,43 +135,30 @@ export default function UserPane({
                   isCaller ? "items-start" : "items-end"
                 }`}
               >
-                <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-slate-400">
+                <div className="flex items-center gap-1.5 mb-1 px-0.5 text-[11px] text-zinc-500">
                   {isCaller ? (
-                    <>
-                      <span className="font-semibold text-slate-300">
-                        Incoming Caller
-                      </span>
-                      <span>• Turn {msg.turn}</span>
-                    </>
+                    <span>Incoming Caller · Turn {msg.turn}</span>
                   ) : isBait ? (
-                    <>
-                      <Bot className="w-3 h-3 text-violet-400" />
-                      <span className="font-semibold text-violet-300">
-                        Chakravyuh Bait AI (Stalling Scammer)
-                      </span>
-                    </>
+                    <span className="text-cyan-400">
+                      Chakravyuh Bait AI · Stalling
+                    </span>
                   ) : (
-                    <>
-                      <User className="w-3 h-3 text-cyan-400" />
-                      <span className="font-semibold text-cyan-300">
-                        Aarav (Protected)
-                      </span>
-                      {msg.piiRedactedCount > 0 && (
-                        <span className="text-emerald-400 font-medium">
-                          • {msg.piiRedactedCount} PII masked
-                        </span>
-                      )}
-                    </>
+                    <span>
+                      Aarav (Protected)
+                      {msg.piiRedactedCount > 0
+                        ? ` · ${msg.piiRedactedCount} PII masked`
+                        : ""}
+                    </span>
                   )}
                 </div>
 
                 <div
-                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed border ${
+                  className={`max-w-[82%] rounded-xl px-4 py-2.5 text-[13px] leading-relaxed border ${
                     isCaller
-                      ? "bg-slate-800/85 border-slate-700/80 text-slate-100 rounded-tl-sm"
+                      ? "bg-[#141417] border-zinc-800 text-zinc-100 rounded-tl-xs"
                       : isBait
-                      ? "bg-violet-600/20 border-violet-500/50 text-violet-100 rounded-tr-sm shadow-md shadow-violet-500/10"
-                      : "bg-cyan-500/15 border-cyan-500/40 text-cyan-50 rounded-tr-sm"
+                      ? "bg-cyan-500/10 border-cyan-500/35 text-zinc-100 rounded-tr-xs"
+                      : "bg-zinc-900 border-zinc-700/80 text-zinc-100 rounded-tr-xs"
                   }`}
                 >
                   {renderWithRedactionPills(msg.text)}
@@ -223,9 +169,8 @@ export default function UserPane({
         )}
 
         {isSending && (
-          <div className="flex items-center gap-2 text-xs text-cyan-300 px-2 py-1">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
-            <span>Evaluating call turn &amp; checking live threat intel...</span>
+          <div className="text-[11px] text-zinc-500 px-1">
+            Evaluating turn and checking threat intelligence...
           </div>
         )}
 
@@ -234,26 +179,22 @@ export default function UserPane({
 
       {/* Consent-Gated Bait Mode Takeover Prompt */}
       {requireBaitConsent && !baitModeActive && (
-        <div className="mx-3 mb-2 p-3.5 rounded-xl bg-gradient-to-r from-rose-950/90 to-violet-950/90 border border-rose-500/60 shadow-lg shadow-rose-500/15 space-y-2.5">
-          <div className="flex items-start gap-2.5">
-            <AlertOctagon className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-xs font-bold text-rose-100 uppercase tracking-wide">
-                High-Risk Scam Detected — Approve Bait Takeover?
-              </h3>
-              <p className="text-[11px] text-slate-200 mt-0.5 leading-snug">
-                Let Chakravyuh AI take over as a decoy persona to stall the
-                scammer and extract their fake UPI/links for forensics. Zero
-                real user data will ever be shared.
-              </p>
-            </div>
+        <div className="mx-5 mb-3 p-3.5 rounded-lg bg-[#141417] border border-red-500/40 space-y-2.5">
+          <div>
+            <p className="text-[13px] font-semibold text-red-300">
+              High-risk scam detected — hand off to Bait AI?
+            </p>
+            <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
+              Chakravyuh will stall the caller using a decoy persona to extract
+              fake UPI handles and links. Zero real user data is shared.
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => onBaitConsent(true)}
               disabled={isSending}
-              className="flex-1 py-2 px-3 rounded-lg bg-violet-500 hover:bg-violet-400 text-slate-950 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold text-[13px] transition-colors cursor-pointer disabled:opacity-40"
             >
               Approve Bait Mode
             </button>
@@ -261,7 +202,7 @@ export default function UserPane({
               type="button"
               onClick={() => onBaitConsent(false)}
               disabled={isSending}
-              className="py-2 px-3 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-medium transition-all cursor-pointer disabled:opacity-50"
+              className="px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[13px] transition-colors cursor-pointer disabled:opacity-40"
             >
               Keep Control
             </button>
@@ -269,20 +210,17 @@ export default function UserPane({
         </div>
       )}
 
-      {/* Active Bait Mode Status Bar */}
+      {/* Active Bait Status Strip */}
       {baitModeActive && (
-        <div className="mx-3 mb-2 px-3.5 py-2.5 rounded-xl bg-violet-500/20 border border-violet-400/50 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-violet-100">
-            <Bot className="w-4 h-4 text-violet-300 shrink-0 animate-bounce" />
-            <span>
-              <strong>Bait Persona Active</strong> — safely stalling caller
-            </span>
-          </div>
+        <div className="mx-5 mb-3 px-3.5 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between gap-2">
+          <span className="text-[13px] text-cyan-200">
+            Bait persona active — safely stalling caller
+          </span>
           <button
             type="button"
             onClick={() => onBaitConsent(false)}
             disabled={isSending}
-            className="px-2.5 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-violet-400/40 text-violet-200 text-[11px] font-medium cursor-pointer"
+            className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-medium cursor-pointer"
           >
             Disengage
           </button>
@@ -292,35 +230,34 @@ export default function UserPane({
       {/* Private Nudge + Safe Reply Chips */}
       {nudgeMessage && !baitModeActive && (
         <div
-          className={`mx-3 mb-2 p-3 rounded-xl border space-y-2 ${
+          className={`mx-5 mb-3 p-3.5 rounded-lg border space-y-2.5 ${
             defenseTier === "INTERVENE"
-              ? "bg-rose-500/15 border-rose-500/40"
-              : "bg-amber-500/15 border-amber-500/40"
+              ? "bg-red-500/8 border-red-500/30"
+              : "bg-amber-500/8 border-amber-500/30"
           }`}
         >
-          <div className="flex items-start gap-2">
-            <Sparkles
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                defenseTier === "INTERVENE" ? "text-rose-400" : "text-amber-400"
+          <p className="text-[13px] text-zinc-200 leading-relaxed">
+            <span
+              className={`text-[11px] font-semibold uppercase tracking-wider mr-2 ${
+                defenseTier === "INTERVENE"
+                  ? "text-red-400"
+                  : "text-amber-400"
               }`}
-            />
-            <p className="text-[11px] text-slate-100 leading-snug">
-              <strong className="uppercase tracking-wide mr-1">
-                Private Shield Tip:
-              </strong>
-              {nudgeMessage}
-            </p>
-          </div>
+            >
+              Shield Tip
+            </span>
+            {nudgeMessage}
+          </p>
 
           {safeReplyChips?.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
+            <div className="flex flex-wrap gap-1.5">
               {safeReplyChips.map((chip, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => !isSending && onSendUserMessage(chip)}
                   disabled={isSending}
-                  className="text-left text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400/60 text-cyan-200 transition-all cursor-pointer disabled:opacity-50"
+                  className="text-left text-[11px] px-2.5 py-1.5 rounded-md bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-cyan-500/50 text-zinc-300 transition-colors cursor-pointer disabled:opacity-40"
                 >
                   &ldquo;{chip}&rdquo;
                 </button>
@@ -330,23 +267,20 @@ export default function UserPane({
         </div>
       )}
 
-      {/* Aarav's Reply Box + 1-Click PII Scrubber Test */}
+      {/* Aarav's Reply Composer */}
       <form
         onSubmit={handleSubmit}
-        className="p-3 border-t border-slate-800/80 bg-slate-950/70 space-y-2"
+        className="px-5 py-3 border-t border-zinc-800/80 bg-[#09090b] space-y-2"
       >
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-[11px] text-slate-400">
-            Reply as Aarav (Auto-Scrubbed Before Leaving Device)
-          </span>
+        <div className="flex items-center justify-between text-[11px] text-zinc-500">
+          <span>Reply as Aarav (auto-scrubbed before leaving device)</span>
           <button
             type="button"
             onClick={handleTestPii}
             disabled={isSending}
-            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 transition-colors cursor-pointer disabled:opacity-50"
+            className="text-cyan-400 hover:text-cyan-300 font-medium transition-colors cursor-pointer disabled:opacity-40"
           >
-            <Lock className="w-2.5 h-2.5" />
-            Test OTP/Phone Redaction
+            Test OTP/Phone redaction
           </button>
         </div>
 
@@ -355,19 +289,19 @@ export default function UserPane({
             type="text"
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
-            placeholder="Type Aarav's reply (try typing a fake OTP or phone number)..."
+            placeholder="Type Aarav's reply (try entering a fake OTP or phone number)..."
             disabled={isSending}
-            className="flex-1 bg-slate-900/90 border border-slate-700/80 focus:border-emerald-500/70 focus:outline-none rounded-xl px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
+            className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-cyan-500/60 focus:outline-none rounded-lg px-3 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-600"
           />
           <button
             type="submit"
             disabled={isSending || !replyText.trim()}
-            className="p-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold transition-all cursor-pointer shrink-0"
+            className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-zinc-950 font-semibold transition-colors cursor-pointer shrink-0 flex items-center justify-center"
           >
             <Send className="w-4 h-4" />
           </button>
         </div>
       </form>
-    </section>
+    </div>
   );
 }
